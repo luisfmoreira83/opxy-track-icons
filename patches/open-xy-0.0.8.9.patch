@@ -1,5 +1,5 @@
 diff --git a/builder/core.mjs b/builder/core.mjs
-index c5fe99b..f43d45f 100644
+index c5fe99b2..f43d45f0 100644
 --- a/builder/core.mjs
 +++ b/builder/core.mjs
 @@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
@@ -59,10 +59,10 @@ index c5fe99b..f43d45f 100644
      for (const [path, preset] of Object.entries(presetFiles(machine))) {
        files[path] = utf8.encode(JSON.stringify(preset, null, 2) + '\n');
 diff --git a/docs/abi-1.2.1.md b/docs/abi-1.2.1.md
-index 23b1a24..923606f 100644
+index 23b1a24a..79170897 100644
 --- a/docs/abi-1.2.1.md
 +++ b/docs/abi-1.2.1.md
-@@ -3437,6 +3437,34 @@ decodes them with constant tables (no division) and passes the machine sixteen
+@@ -3437,6 +3437,35 @@ decodes them with constant tables (no division) and passes the machine sixteen
  words. In a profiling build's control sweep the eight controls come from the
  sweep and the row still from the track.
  
@@ -72,8 +72,9 @@ index 23b1a24..923606f 100644
 +icons under the numbers 1-8 of the mixer, and of the arranger (`pattern.svg`, screen 47, whose
 +titles are at +0x638 and +0x658) when `icon_arranger` has bit 0. With bit 1 every
 +screen also shows the scene's number in a ring and the bar playing of the song's, or of the scene's
-+(`song_position.hpp`), drawn over the finished frame in a cell the screen (page `84039230`, the one
-+over it `84039234`, 81 for none) leaves one colour: the sequencer `86bd0064` (+4 ticks in the scene;
++(`song_position.hpp`), drawn over the finished frame at one place against the right edge, on a ground of its
++own where the screen (page `84039230`, the one over it `84039234`, 81 for none) draws there. The
++menus go without it: settings 40, 57 and 58, com 42, routing 66, devices 67. It reads the sequencer `86bd0064` (+4 ticks in the scene;
 +the count runs on while stopped, so it is read only with a play flag, `860c9b39` or `860c9b3a`, set),
 +the song's playing place `860c9b44` (controller +0x3068; +0x3064 is the next), bar ticks `8d5aadac`,
 +and each scene's length as stock's `11a0a740` measures it. An encoder turn with Shift reaches
@@ -99,7 +100,7 @@ index 23b1a24..923606f 100644
  The conditional `master_filter` service redirects these stock 1.2.1 sites (the
 diff --git a/docs/prefs-pages.md b/docs/prefs-pages.md
 new file mode 100644
-index 0000000..b50aa7f
+index 00000000..b50aa7ff
 --- /dev/null
 +++ b/docs/prefs-pages.md
 @@ -0,0 +1,82 @@
@@ -186,7 +187,7 @@ index 0000000..b50aa7f
 +   feedback PR (#469) documents these. Saving an edited value still needs to be
 +   found.
 diff --git a/docs/projects.md b/docs/projects.md
-index 247d8ad..2e16b46 100644
+index 247d8adf..2e16b465 100644
 --- a/docs/projects.md
 +++ b/docs/projects.md
 @@ -163,6 +163,13 @@ stock role again and gets those controls back. Early test builds of aux tracks w
@@ -204,7 +205,7 @@ index 247d8ad..2e16b46 100644
  
  Version 1. `pool` holds the values of the project's
 diff --git a/profiles/opxy-1.2.1.json b/profiles/opxy-1.2.1.json
-index 52af9e8..b142822 100644
+index 52af9e84..b1428224 100644
 --- a/profiles/opxy-1.2.1.json
 +++ b/profiles/opxy-1.2.1.json
 @@ -2362,6 +2362,132 @@
@@ -340,22 +341,8 @@ index 52af9e8..b142822 100644
      {
        "kind": "hook",
        "address": "0x8d59819c",
-diff --git a/profiles/toolchains.json b/profiles/toolchains.json
-index 6471d61..cb9e446 100644
---- a/profiles/toolchains.json
-+++ b/profiles/toolchains.json
-@@ -55,7 +55,8 @@
-         "libexec/gcc/bfin-elf/8.0.0/cc1plus": "3ec377baab54b880111b78be2da4e3ff7d4397eb5f1f54b1a3bedae1043f43c0",
-         "lib/gcc/bfin-elf/8.0.0/include/stddef.h": "1ec68deac2c5c0f846949de67d8266c02964132fa216165ea2ec4e70c8fcb930",
-         "lib/gcc/bfin-elf/8.0.0/include/stdint.h": "86a7914ab7d6a18465a6fb9a7b54f945cad604fdbf3ca0d10e4e0254e0037911",
--        "lib/gcc/bfin-elf/8.0.0/include/stdint-gcc.h": "9f91de7f8568e02ddcf7b2eefca31ec0d5dda9f1842570d7500b8314fe19625c"
-+        "lib/gcc/bfin-elf/8.0.0/include/stdint-gcc.h": "9f91de7f8568e02ddcf7b2eefca31ec0d5dda9f1842570d7500b8314fe19625c",
-+        "lib/gcc/bfin-elf/8.0.0/libgcc.a": "e1cfd0b472d51feea70123c999473c28d41dd03a0f54359dea8a742e3fbe2a2b"
-       }
-     },
-     "linux-x86_64": {
 diff --git a/sdk/include/opxy/extension.hpp b/sdk/include/opxy/extension.hpp
-index 425fa1b..a673b8f 100644
+index 425fa1b2..a673b8f6 100644
 --- a/sdk/include/opxy/extension.hpp
 +++ b/sdk/include/opxy/extension.hpp
 @@ -30,6 +30,41 @@ struct NoteOff { u32 track, pitch; };
@@ -481,7 +468,7 @@ index 425fa1b..a673b8f 100644
  };
  
 diff --git a/sdk/platform/extension_runtime.hpp b/sdk/platform/extension_runtime.hpp
-index 4e109b3..f249a24 100644
+index 4e109b31..f249a247 100644
 --- a/sdk/platform/extension_runtime.hpp
 +++ b/sdk/platform/extension_runtime.hpp
 @@ -73,6 +73,9 @@ void extensions_usb_host_ready(const usb::Registry& registry);
@@ -496,7 +483,7 @@ index 4e109b3..f249a24 100644
  struct TrackPattern { u32 pattern, length, scale; bool editable; };
 diff --git a/sdk/platform/opxy-1.2.1/extension_hooks.s b/sdk/platform/opxy-1.2.1/extension_hooks.s
 new file mode 100644
-index 0000000..c8ddad4
+index 00000000..c8ddad4a
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/extension_hooks.s
 @@ -0,0 +1,63 @@
@@ -565,10 +552,10 @@ index 0000000..c8ddad4
 +.size sdk_mixer_turn_entry, .-sdk_mixer_turn_entry
 diff --git a/sdk/platform/opxy-1.2.1/extension_mixer.cpp b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
 new file mode 100644
-index 0000000..90171aa
+index 00000000..d594e393
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
-@@ -0,0 +1,434 @@
+@@ -0,0 +1,392 @@
 +// Stock's mixer titles (OS 1.2.1, mixer.svg). The mixer screen keeps each
 +// track's title node, the numbers 1-8 of `titles_a` at +0x78 and the auxiliary
 +// tracks' icons of `titles_b` at +0x98, and every frame (8d545ce8) shows only
@@ -734,56 +721,38 @@ index 0000000..90171aa
 +    return page && page->icon_arranger && (*page->icon_arranger & 1);
 +}
 +
-+// The bar text on every screen: the scene's number in a ring, then "x / y", in one size on one line.
-+// It goes over the finished frame, only where a whole cell is one colour, so it never covers
-+// anything of the screen's. A screen keeps its cell; one that stays covered is given up for another.
-+// An installed machine's own screen always has it: where its drawing crosses the cell, or leaves none,
-+// the text keeps a small ground of its own.
++// The bar text on every screen: the scene's number in a ring, then "x / y", in one size on one line,
++// at one place against the right edge, over the finished frame. Where the screen's drawing crosses it,
++// it keeps a ground of its own. Menus go without, and a box over the screen covers it.
 +const u32 kPage = 0x84039230;                      // the page shown; +4 the one over it, 81 for none
-+const u32 kPages = 256, kNoPage = 81, kArrangerPage = 47;  // stock's pages end at 80, installed machines' start at 82
++const u32 kNoPage = 81, kArrangerPage = 47;
 +const u32 kPlaying = 0x860c9b39;                   // stock's two play flags; its ticks run on without them
-+const u32 kRing = mixer_icons::ring_size, kRingGap = 3, kColumns = 8, kEdge = 3, kSettled = 12, kSpanFrames = 8;
-+const u8 kRows[] = {199, 163, 4};                  // the rings' tops, the first preferred; the arranger's own is 163
-+const u32 kRowCount = sizeof(kRows), kCells = kRowCount * (kColumns + 1);
-+u8 bar_cells[kPages];                              // 1 + the cell last settled on
-+u32 bar_page = kPages, bar_trial, bar_frames, bar_hidden, bar_wait;
++const u32 kRing = mixer_icons::ring_size, kRingGap = 3, kEdge = 3, kSpanFrames = 8;
++const u32 kTop = 163;                              // the ring's top: above the arranger's and the mixer's labels
++const u32 kLine = kTop + (kRing - mixer_icons::digit_height) / 2 - mixer_icons::digit_top;
++const u32 kRight = 477;                            // the text's right edge
++const u32 kDigit = mixer_icons::digit_width, kSpace = 3, kSlash = 4;
++const u32 kRingAxis = 8 * 16 + 8;                //  the ring's middle from its left, in sixteenths
++// Com, devices, routing, and the settings with their list.
++bool menu(u32 page) { return page == 42 || page == 67 || page == 66 || page == 57 || page == 58 || page == 40; }
 +song_position::Span bar_span;
 +u32 bar_key[3], bar_age;
 +
-+// Cell `cell` for a text `width` wide: a row's columns from the left, then its right edge. The
-+// arranger's columns are drawn, so it is centred in them.
-+u32 cell_x(u32 cell, u32 width) {
-+    const u32 column = cell % (kColumns + 1);
-+    return column == kColumns ? 480 - kEdge - 1 - width : column * 60 + (bar_page == kArrangerPage ? (60 - width) / 2 : kEdge);
-+}
-+bool empty(const Screen& screen, u32 left, u32 top, u32 width) {
-+    if (left + width + 2 > 480) return false;
-+    const u32 ground = screen.pixel(left - 2, top - 2);
-+    for (u32 x = left - 2; x < left + width + 2; x += 2)
-+        for (u32 y = top - 2; y < top + kRing + 2; y += 2)
-+            if (screen.pixel(x, y) != ground) return false;
-+    return true;
-+}
-+// The first empty cell, 1 + its number, or 0.
-+u32 find_cell(const Screen& screen, u32 page, u32 width) {
-+    const u32 first = page == kArrangerPage ? 1 : 0;
-+    for (u32 r = 0; r < kRowCount; ++r) {
-+        const u32 row = (r + first) % kRowCount;
-+        for (u32 c = 0; c <= kColumns; ++c) {
-+            // The row's left, its right edge, then between.
-+            const u32 cell = row * (kColumns + 1) + (first ? c : c == 0 ? 0 : c == 1 ? kColumns : c - 1);
-+            if (empty(screen, cell_x(cell, width), kRows[row], width)) return cell + 1;
-+        }
-+    }
++// Makes the box ready to draw in: 0 light ink, 1 dark ink, 2 not now, as a box over the screen covers it.
++u32 prepare(Screen& screen, u32 left, u32 top, u32 width, u32 height) {
++    const u32 ground = screen.pixel(left - 2, top - 1);
++    bool clear = true;
++    for (u32 x = left - 2; clear && x < left + width + 2; ++x)
++        for (u32 y = top - 1; y < top + height + 1; ++y) clear &= screen.pixel(x, y) == ground;
++    if (clear) return (ground >> 5 & 63) > 24;
++    if (word(kPage + 4) != kNoPage) return 2;
++    for (u32 x = left - 2; x < left + width + 2; ++x) for (u32 y = top - 2; y < top + height + 2; ++y) screen.dot(x, y, kDark, 15);
 +    return 0;
-+}
-+void ground(Screen& screen, u32 left, u32 top, u32 width, u32 height) {
-+    for (u32 x = left; x < left + width; ++x) for (u32 y = top; y < top + height; ++y) screen.dot(x, y, kDark, 15);
 +}
 +void draw_bar() {
 +    const extensions::Page* settings = extension_settings_page();
 +    const u32 page = word(kPage);
-+    if (!settings || !settings->icon_arranger || !(*settings->icon_arranger & 2) || page >= kPages || page == kNoPage || !word(kProject) || !word(0x86c05cd8)) return;
++    if (!settings || !settings->icon_arranger || !(*settings->icon_arranger & 2) || page == kNoPage || menu(page) || !word(kProject) || !word(0x86c05cd8)) return;
 +    const u8* const project = reinterpret_cast<const u8*>(static_cast<Address>(word(kProject)));
 +    const song_position::Reader reader = {
 +        project, reinterpret_cast<const song_position::Scale*>(::opxy::platform::at<const u8>(0x840a9ec0)),
@@ -799,56 +768,28 @@ index 0000000..90171aa
 +    const volatile u8* const playing = ::opxy::platform::at<const volatile u8>(kPlaying);
 +    const song_position::Position position = reader.at(bar_span, playing[0] || playing[1] ? word(0x86bd0068) : 0);
 +    if (!position.bars) return;
-+    char text[24], number[4];
-+    unsigned width = 0;
-+    // Room for the last bar's text, so nothing moves as the bars go by.
-+    mixer_icons::fit(text, song_position::print({position.bars, position.bars}, text), 200, width);
-+    const u32 length = song_position::print(position, text);
++    char bar[12], bars[12], number[4];
++    const u32 before = song_position::print_number(position.bar, bar), after = song_position::print_number(position.bars, bars);
 +    const u32 count = song_position::print_number(project[6] + 1u, number);
++    // Room for the last bar's digits, so nothing moves as the bars go by.
++    const u32 slash = kRight - after * kDigit - kSpace - kSlash, width = 2 * after * kDigit + 2 * kSpace + kSlash;
 +
 +    Screen screen;
-+    if (page != bar_page) bar_page = page, bar_trial = bar_frames = bar_hidden = bar_wait = 0;
 +    const u32 whole = kRing + kRingGap + width;
 +    // The arranger's columns are narrow and its own circle shows the scene: a long text goes alone there.
 +    const bool ringed = page != kArrangerPage || whole <= 60 - 2 * kEdge;
 +    const u32 room = ringed ? whole : width;
-+    const bool machine = page > kNoPage, alone = word(kPage + 4) == kNoPage;
-+    u32 cell = bar_cells[page];
-+    bool covered = false;
-+    if (cell && !empty(screen, cell_x(cell - 1, room), kRows[(cell - 1) / (kColumns + 1)], room)) {
-+        if (!alone) return;
-+        const bool long_since = ++bar_hidden >= 4 * kSettled;
-+        if (machine) {
-+            covered = true;
-+            if (long_since)
-+                if (const u32 found = find_cell(screen, page, room)) cell = bar_cells[page] = static_cast<u8>(found), covered = false, bar_hidden = 0;
-+        } else {
-+            if (!long_since) return;
-+            cell = bar_cells[page] = 0;
-+        }
-+    } else bar_hidden = 0;
-+    if (!cell) {
-+        const u32 found = find_cell(screen, page, room);
-+        ++bar_wait;
-+        if (!found || found != bar_trial) bar_trial = found, bar_frames = 0;
-+        else ++bar_frames;
-+        if (found && bar_frames >= kSettled) cell = found;
-+        else if (machine && alone && bar_wait >= 2 * kSettled) cell = 1, covered = true;  // no room: the lower left corner
-+        else return;
-+        bar_cells[page] = static_cast<u8>(cell);
-+        bar_frames = bar_hidden = bar_wait = 0;
-+    }
-+    u32 x = cell_x(cell - 1, room);
-+    const u32 top = kRows[(cell - 1) / (kColumns + 1)], line = top + (kRing - mixer_icons::digit_height) / 2 - mixer_icons::digit_top;
-+    if (covered) ground(screen, x - 1, top - 1, room + 3, kRing + 2);
-+    const bool light = (screen.pixel(x, top) >> 5 & 63) > 24;
++    const u32 found = prepare(screen, kRight - room, kTop, room, kRing);
++    if (found > 1) return;
++    const bool light = found != 0;
 +    const u32 ink = light ? kDark : kLight;
 +    if (ringed) {
 +        const u32 red = mixer_colour(), mark = red ? on_strip(light ? kTitles : 0, false, red) : ink;
-+        mixer_icons::ringed(screen, x, line, number, count, mark);
-+        x += kRing + kRingGap;
++        mixer_icons::ringed(screen, (kRight - whole) * 16 + kRingAxis, kLine, number, count, mark);
 +    }
-+    mixer_icons::write(screen, x, line, text, length, ink);
++    mixer_icons::write_digits(screen, slash - kSpace - before * kDigit, kLine, bar, before, ink);
++    mixer_icons::write(screen, slash, kLine, "/", 1, ink);
++    mixer_icons::write_digits(screen, kRight - after * kDigit, kLine, bars, after, ink);
 +}
 +
 +// The active project (stock's pointer, and the generation its swap counts): when it changes, the
@@ -949,22 +890,26 @@ index 0000000..90171aa
 +// whole scale ends below them, and below their text when it is on. Stock multiplies, then
 +// places: a send's top is 215 less its level x 187, and a volume's bar, up to 20 high, is
 +// centred at 38 plus (1 - volume) x 180. These answer the products. The auxiliary tracks'
-+// half shows no icons and keeps stock's scale.
++// half shows no icons and keeps stock's scale. The arithmetic is the boot ROM's, as stock's here
++// (docs/abi-1.2.1.md#boot-rom-float-routines): the compiler's own helpers are not on every host.
 +static u32 bars_top() {
 +    const extensions::Page* page = icons_page();
 +    if (!page || !mixer_colour() || static_cast<i32>(selected_track()) >= static_cast<i32>(kTitles)) return 0;
 +    const bool text = page->icon_text && *page->icon_text;
 +    return kMixerPlace.top + (text ? mixer_icons::text_drop + mixer_icons::text_height : mixer_icons::icon_size) + 2;
 +}
++static float rom_product(float a, float b) { return stock<float(float, float)>(0x04021ac0)(a, b); }
++static float rom_sum(float a, float b) { return stock<float(float, float)>(0x040218e2)(a, b); }
++static float rom_float(i32 value) { return stock<float(i32)>(0x04021854)(value); }
 +float sdk_mixer_send_height(float level, float height) {
 +    const u32 top = bars_top();
-+    return level * (top ? static_cast<float>(215 - static_cast<i32>(top)) : height);
++    return rom_product(level, top ? rom_float(215 - static_cast<i32>(top)) : height);
 +}
 +float sdk_mixer_volume_drop(float below, float height) {
 +    const u32 top = bars_top();
-+    if (!top) return below * height;
++    if (!top) return rom_product(below, height);
 +    const i32 highest = static_cast<i32>(top) + 10;  // the full volume's centre
-+    return below * static_cast<float>(218 - highest) + static_cast<float>(highest - 38);
++    return rom_sum(rom_product(below, rom_float(218 - highest)), rom_float(highest - 38));
 +}
 +
 +// In place of stock's title loop and the draw after it (8d5463d8, 8d51fe1c).
@@ -1005,7 +950,7 @@ index 0000000..90171aa
 +}
 diff --git a/sdk/platform/opxy-1.2.1/extension_page.cpp b/sdk/platform/opxy-1.2.1/extension_page.cpp
 new file mode 100644
-index 0000000..5ae5382
+index 00000000..5ae53821
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/extension_page.cpp
 @@ -0,0 +1,342 @@
@@ -1352,7 +1297,7 @@ index 0000000..5ae5382
 +    return prefs;
 +}
 diff --git a/sdk/platform/opxy-1.2.1/extension_stock.cpp b/sdk/platform/opxy-1.2.1/extension_stock.cpp
-index 507fcab..18f3bce 100644
+index 507fcab7..18f3bcec 100644
 --- a/sdk/platform/opxy-1.2.1/extension_stock.cpp
 +++ b/sdk/platform/opxy-1.2.1/extension_stock.cpp
 @@ -145,6 +145,7 @@ using namespace opxy;
@@ -1365,7 +1310,7 @@ index 507fcab..18f3bce 100644
  #ifdef OPXY_PLAIN_EXTENSIONS
 diff --git a/sdk/platform/opxy-1.2.1/mixer_icon_data.hpp b/sdk/platform/opxy-1.2.1/mixer_icon_data.hpp
 new file mode 100644
-index 0000000..e84deec
+index 00000000..e84deeca
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/mixer_icon_data.hpp
 @@ -0,0 +1,51 @@
@@ -1422,10 +1367,10 @@ index 0000000..e84deec
 +}  // namespace mixer_icons
 diff --git a/sdk/platform/opxy-1.2.1/mixer_icons.hpp b/sdk/platform/opxy-1.2.1/mixer_icons.hpp
 new file mode 100644
-index 0000000..8965320
+index 00000000..54593421
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/mixer_icons.hpp
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,194 @@
 +#pragma once
 +// Track icons under the mixer's numbers 1-8: which icon a track's preset name
 +// asks for, and how icon and label are drawn. No stock calls, so the host tests it.
@@ -1553,6 +1498,15 @@ index 0000000..8965320
 +    }
 +    return (first + last) / 2;
 +}
++// Digits in cells of one width, the 1 in the middle of its own, so nothing moves as they count.
++const unsigned digit_width = 6;
++inline unsigned digit_inset(char c) { const Glyph* g = glyph(c); return g && g->width < digit_width ? (digit_width - g->width) / 2 : 0; }
++template <class Canvas>
++void write_digits(Canvas& canvas, unsigned x, unsigned y, const char* text, unsigned end, unsigned ink) {
++    for (unsigned i = 0; i < end; ++i) write(canvas, x + i * digit_width + digit_inset(text[i]), y, text + i, 1, ink);
++}
++// Where something whose drawing's middle is `middle` sixteenths in starts, to have it nearest `axis`.
++inline unsigned from_axis(unsigned axis, unsigned middle) { return (axis - middle + 8) / 16; }
 +// A ring one pixel thick, 17 across, centred on (x, y) in sixteenths of a pixel.
 +const unsigned ring_size = 17;
 +template <class Canvas>
@@ -1568,13 +1522,12 @@ index 0000000..8965320
 +        if (coverage > 0) canvas.dot(h, v, ink, static_cast<unsigned>(coverage));
 +    }
 +}
-+// `number`, its cells' top at y, in a ring around the middle of what it draws: within the
-+// ring_size + 1 pixels from x.
++// `number`, its cells' top at y, in a ring on `axis` (sixteenths of a pixel). Digits start on whole
++// pixels: the ring takes half of what is left between their middle and the axis, a quarter pixel at most.
 +template <class Canvas>
-+void ringed(Canvas& canvas, unsigned x, unsigned y, const char* number, unsigned end, unsigned ink) {
-+    const unsigned middle = ink_centre(number, end), room = (ring_size + 1) * 8;
-+    const unsigned at = x + (room - middle + 8) / 16;
-+    ring(canvas, at * 16 + middle, y * 16 + digit_middle, ink);
++void ringed(Canvas& canvas, unsigned axis, unsigned y, const char* number, unsigned end, unsigned ink) {
++    const unsigned middle = ink_centre(number, end), at = from_axis(axis, middle);
++    ring(canvas, (at * 16 + middle + axis) / 2, y * 16 + digit_middle, ink);
 +    write(canvas, at, y, number, end, ink);
 +}
 +
@@ -1613,7 +1566,7 @@ index 0000000..8965320
 +}
 +}  // namespace mixer_icons
 diff --git a/sdk/platform/opxy-1.2.1/project_companion.cpp b/sdk/platform/opxy-1.2.1/project_companion.cpp
-index c16fd2d..671d191 100644
+index c16fd2df..671d1911 100644
 --- a/sdk/platform/opxy-1.2.1/project_companion.cpp
 +++ b/sdk/platform/opxy-1.2.1/project_companion.cpp
 @@ -29,6 +29,7 @@
@@ -1765,7 +1718,7 @@ index c16fd2d..671d191 100644
      }
 diff --git a/sdk/platform/opxy-1.2.1/song_position.hpp b/sdk/platform/opxy-1.2.1/song_position.hpp
 new file mode 100644
-index 0000000..f4446a2
+index 00000000..f4446a2f
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/song_position.hpp
 @@ -0,0 +1,85 @@
@@ -1856,7 +1809,7 @@ index 0000000..f4446a2
 +}  // namespace song_position
 diff --git a/sdk/platform/opxy-1.2.1/track_icons.hpp b/sdk/platform/opxy-1.2.1/track_icons.hpp
 new file mode 100644
-index 0000000..5fa5794
+index 00000000..5fa57945
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/track_icons.hpp
 @@ -0,0 +1,21 @@
@@ -1882,7 +1835,7 @@ index 0000000..5fa5794
 +// Makes sdk_track_icons the active project's: null in a build that never shows icons.
 +extern "C" void (*sdk_track_icons_sync)() __asm__("sdk_track_icons_sync");
 diff --git a/tests/fixtures/extension_stock.cpp b/tests/fixtures/extension_stock.cpp
-index 214e286..d63b932 100644
+index 214e286a..d63b932b 100644
 --- a/tests/fixtures/extension_stock.cpp
 +++ b/tests/fixtures/extension_stock.cpp
 @@ -197,6 +197,9 @@ using extensions::probe::seen;
@@ -1897,7 +1850,7 @@ index 214e286..d63b932 100644
      fill_pattern(0);
 diff --git a/tests/fixtures/track_icons.cpp b/tests/fixtures/track_icons.cpp
 new file mode 100644
-index 0000000..4dbec4c
+index 00000000..4dbec4c4
 --- /dev/null
 +++ b/tests/fixtures/track_icons.cpp
 @@ -0,0 +1,27 @@
@@ -1930,10 +1883,10 @@ index 0000000..4dbec4c
 +}
 diff --git a/tests/fixtures/track_icons_turn.cpp b/tests/fixtures/track_icons_turn.cpp
 new file mode 100644
-index 0000000..7aa9c47
+index 00000000..714a642f
 --- /dev/null
 +++ b/tests/fixtures/track_icons_turn.cpp
-@@ -0,0 +1,286 @@
+@@ -0,0 +1,299 @@
 +// Shift and the fourth encoder on stock's mixer and arranger (extension_mixer.cpp): the icon it
 +// chooses, which project it belongs to, and what stock still gets.
 +#include <cstdio>
@@ -1983,6 +1936,9 @@ index 0000000..7aa9c47
 +    for (u32 x = 19; x < 480; x += 132) box(x, 197, x + 40, 216, 0xce79);
 +}
 +u32 coloured;
++float product(float a, float b) { return a * b; }
++float sum(float a, float b) { return a + b; }
++float whole(i32 v) { return static_cast<float>(v); }
 +u32 red() { return 0xff0000ffu; }
 +extern constexpr extensions::Hooks hooks = extensions::Hooks().with_mixer_titles(red);
 +ExtensionEntry entry = {};
@@ -1996,6 +1952,9 @@ index 0000000..7aa9c47
 +Address host_stock_address(Address a) {
 +    if (a >= 0x840a0524 && a < 0x840a053c) return reinterpret_cast<Address>(project_words) + (a - 0x840a0524);
 +    switch (a) {
++    case 0x04021ac0: return reinterpret_cast<Address>(&product);
++    case 0x040218e2: return reinterpret_cast<Address>(&sum);
++    case 0x04021854: return reinterpret_cast<Address>(&whole);
 +    case 0x8d4d6f14: return reinterpret_cast<Address>(&stock_selected);
 +    case 0x8d585ee8: return reinterpret_cast<Address>(&stock_dirty);
 +    case 0x8d587888: return reinterpret_cast<Address>(&stock_preset);
@@ -2113,8 +2072,10 @@ index 0000000..7aa9c47
 +        mixer_icons::ring(ring, 160 + middle, 160 + mixer_icons::digit_middle, 0);
 +        const double across = ring.middle(false) - digits.middle(false), down = ring.middle(true) - digits.middle(true);
 +        CHECK(across < .15 && across > -.15 && down < .15 && down > -.15);
-+        mixer_icons::ringed(both, 10, 10, number, n, 0);
-+        for (u32 y = 0; y < 40; ++y) for (u32 x = 0; x < 40; ++x) CHECK(!both.most[y][x] || (x >= 10 && x < 10 + mixer_icons::ring_size + 1));
++        // On an axis: the ring at most a quarter pixel from it, and from its number.
++        mixer_icons::ringed(both, 18 * 16 + 8, 10, number, n, 0);
++        CHECK(both.middle(false) > 18.1 && both.middle(false) < 18.9);
++        for (u32 y = 0; y < 40; ++y) for (u32 x = 0; x < 40; ++x) CHECK(!both.most[y][x] || (x >= 9 && x < 11 + mixer_icons::ring_size));
 +        // The number stays clear of the ring.
 +        for (u32 y = 0; y < 40; ++y) for (u32 x = 0; x < 40; ++x) CHECK(ring.most[y][x] < 3 || digits.most[y][x] < 3);
 +    }
@@ -2152,7 +2113,7 @@ index 0000000..7aa9c47
 +        *reinterpret_cast<u32*>(song + 96) = 96; for (u32 i = 4; i < 96; ++i) song[i] = 0;
 +        CHECK(reads(0, 1, "5 / 380"));
 +        CHECK(sp::Reader({p, r.scales, 0, r.whole}).read(0, 0).bars == 0);
-+        // Drawn only when asked for, inside its own corner, and never over something of stock's.
++        // Drawn only when asked for, in its one place, whatever the screen.
 +        const u32 was = project_words[0];
 +        sequencer[1] = 7680, song_place = 1, set = 0;
 +        host_project = p;
@@ -2173,9 +2134,9 @@ index 0000000..7aa9c47
 +        const auto within = [](const Drawn& d, u32 left, u32 right, u32 top, u32 bottom) {
 +            return d.n > 60 && d.left >= left && d.right < right && d.top >= top && d.bottom < bottom;
 +        };
-+        for (u8 a = 0; a < 4; ++a) { arranger = a; CHECK((frames(kSettled + 1, stock_arranger).n > 60) == (a >= 2)); }
-+        CHECK(timers == 4 * (kSettled + 1));
-+        CHECK(within(frames(1, stock_arranger), 1, 59, 161, 183));
++        for (u8 a = 0; a < 4; ++a) { arranger = a; CHECK((frames(2, stock_arranger).n > 60) == (a >= 2)); }
++        CHECK(timers == 4 * 2);
++        CHECK(within(frames(1, stock_arranger), 418, 480, 161, 182));
 +        // Stopped, stock's count runs on: the bar stays where playing starts. Either flag is playing.
 +        {
 +            static unsigned short still[480 * 256];
@@ -2186,34 +2147,39 @@ index 0000000..7aa9c47
 +            playing[1] = 1; frames(1, stock_arranger); CHECK(!same());
 +            playing[0] = 1, playing[1] = 0; frames(1, stock_arranger); CHECK(!same());
 +        }
-+        // The longest song's text still fits a column, without the ring.
++        // The longest song's text still fits the arranger's column, without the ring.
 +        *reinterpret_cast<u32*>(song + 96) = 96;
-+        CHECK(within(frames(kSpanFrames + 1, stock_arranger), 1, 59, 161, 183));
++        CHECK(within(frames(kSpanFrames + 1, stock_arranger), 421, 480, 161, 182));
 +        *reinterpret_cast<u32*>(song + 96) = 4;
 +        frames(kSpanFrames, stock_arranger);
-+        // Patterns in the first column: gone at once, then in the next free one, and it stays there.
-+        void (*const covered_first)() = [] { stock_arranger(); box(20, 170, 40, 172, 0xffff); };
-+        CHECK(!frames(1, covered_first).n && within(frames(5 * kSettled + 2, covered_first), 61, 119, 161, 183));
-+        CHECK(within(frames(1, stock_arranger), 61, 119, 161, 183));
-+        // Any other screen: the lower left corner, light ground or dark; back at once on return.
-+        pages[0] = 13;
-+        CHECK(within(frames(kSettled + 1, [] { clear(0); }), 3, 70, 199, 216));
-+        CHECK(within(frames(1, [] { clear(0xce79); }), 3, 70, 199, 216));
-+        pages[0] = 47; CHECK(within(frames(1, stock_arranger), 61, 119, 161, 183));
-+        pages[0] = 13; CHECK(within(frames(1, [] { clear(0); }), 3, 70, 199, 216));
-+        // A box over the page hides it and does not move it; a full screen never gets it.
-+        pages[1] = 20;
-+        void (*const popup)() = [] { clear(0); box(0, 150, 480, 220, 0xffff); box(30, 205, 60, 210, 0); };
-+        CHECK(!frames(9 * kSettled, popup).n);
-+        pages[1] = 81; CHECK(within(frames(1, [] { clear(0); }), 3, 70, 199, 216));
-+        pages[0] = 14; CHECK(!frames(9 * kSettled, [] { for (u32 i = 0; i < 480 * 256; ++i) pixels[i] = static_cast<unsigned short>(i * 7); }).n);
-+        pages[0] = 81; CHECK(!frames(kSettled + 1, [] { clear(0); }).n);
-+        // An installed machine's screen: the corner too. Crossed by its drawing, or full, the text stays, on a ground of its own.
++        // The same place on every screen, stock's or an installed machine's, light or dark, and with
++        // its drawing there: then on a ground of its own.
 +        void (*const noise)() = [] { for (u32 i = 0; i < 480 * 256; ++i) pixels[i] = static_cast<unsigned short>(i * 7); };
-+        pages[0] = 82; CHECK(within(frames(kSettled + 1, [] { clear(0); }), 3, 70, 199, 216));
-+        CHECK(within(frames(1, [] { clear(0); box(0, 190, 480, 220, 0xffff); box(0, 205, 480, 206, 0); }), 2, 72, 198, 217));
-+        pages[0] = 255; CHECK(!frames(kSettled, noise).n && within(frames(2 * kSettled, noise), 2, 72, 198, 217));
-+        pages[1] = 20; CHECK(!frames(9 * kSettled, noise).n); pages[1] = 81;
++        const u32 places[] = {0, 2, 13, 32, 47, 82, 255};
++        for (u32 at : places) {
++            pages[0] = at;
++            const Drawn dark = frames(1, [] { clear(0); }), light = frames(1, [] { clear(0xce79); }), full = frames(1, noise);
++            CHECK(within(dark, 410, 480, 163, 181) && dark.right >= 475 && light.left == dark.left && light.right == dark.right);
++            CHECK(within(full, 408, 480, 161, 182) && full.left < dark.left && pixel(478, 170) == 0);
++        }
++        // Nothing but the bar's own digits moves as the bars go by: the ring, the "/" and the length stay.
++        {
++            static unsigned short first[480 * 256];
++            pages[0] = 13; p[6] = 0, song_place = 0, sequencer[1] = 0; frames(1, [] { clear(0); });
++            const Drawn all = frames(1, [] { clear(0); });
++            for (u32 i = 0; i < 480 * 256; ++i) first[i] = pixels[i];
++            song_place = 2, sequencer[1] = 7680 * 3; frames(1, [] { clear(0); });
++            u32 left = 480, right = 0;
++            for (u32 x = 0; x < 480; ++x) for (u32 y = 0; y < 220; ++y) if (pixel(x, y) != first[(479 - x) * 256 + y]) left = x < left ? x : left, right = x;
++            CHECK(right && left >= all.left + mixer_icons::ring_size && right < 477 - 2 * 6 - 7);
++            p[6] = 1, song_place = 1, sequencer[1] = 7680;
++        }
++        // Never on a menu, nor under a box over the page; a box elsewhere leaves it.
++        const u32 menus[] = {40, 42, 57, 58, 66, 67, 81};
++        for (u32 at : menus) { pages[0] = at; CHECK(!frames(2, [] { clear(0); }).n); }
++        pages[0] = 13, pages[1] = 20;
++        CHECK(!frames(2, noise).n && frames(1, [] { clear(0); box(0, 0, 480, 100, 0xffff); }).n > 60);
++        pages[1] = 81;
 +        pages[0] = 47;
 +        host_project = nullptr, project_words[0] = was, set = 1, arranger = 1;
 +    }
@@ -2221,7 +2187,7 @@ index 0000000..7aa9c47
 +    return failures != 0;
 +}
 diff --git a/tests/test_extensions.py b/tests/test_extensions.py
-index ec82ab9..6276cc8 100644
+index ec82ab94..6276cc88 100644
 --- a/tests/test_extensions.py
 +++ b/tests/test_extensions.py
 @@ -138,7 +138,8 @@ class Extensions(unittest.TestCase):
@@ -2236,7 +2202,7 @@ index ec82ab9..6276cc8 100644
              lambda p: hook(p).pop('events'),
 diff --git a/tests/test_track_icons.py b/tests/test_track_icons.py
 new file mode 100644
-index 0000000..be37231
+index 00000000..be372319
 --- /dev/null
 +++ b/tests/test_track_icons.py
 @@ -0,0 +1,74 @@
@@ -2315,7 +2281,7 @@ index 0000000..be37231
 +if __name__ == '__main__':
 +    unittest.main()
 diff --git a/tooling/extensions.py b/tooling/extensions.py
-index d281daf..e7dd96e 100644
+index d281daf5..e7dd96eb 100644
 --- a/tooling/extensions.py
 +++ b/tooling/extensions.py
 @@ -227,6 +227,8 @@ class Extension:
@@ -2392,7 +2358,7 @@ index d281daf..e7dd96e 100644
      """Standalone, authored path-only SVG, never stock content or external references."""
      import xml.etree.ElementTree as ET
 diff --git a/tooling/native.py b/tooling/native.py
-index e76772d..1570151 100644
+index e76772d8..1570151d 100644
 --- a/tooling/native.py
 +++ b/tooling/native.py
 @@ -1130,7 +1130,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
@@ -2446,21 +2412,8 @@ index e76772d..1570151 100644
          if e.sample_studio:
              require(SAMPLE_STUDIO_ASSET not in outputs, 'Display asset collision: ' + SAMPLE_STUDIO_ASSET)
              outputs[SAMPLE_STUDIO_ASSET] = read(e.root / extensions.SAMPLE_STUDIO_ARTWORK)
-diff --git a/tooling/pipeline.py b/tooling/pipeline.py
-index 14d0b4d..36f416f 100644
---- a/tooling/pipeline.py
-+++ b/tooling/pipeline.py
-@@ -21,7 +21,7 @@ MAX_FILE = 16 * 1024 * 1024
- PROFILE = 'profiles/opxy-1.2.1.json'
- TOOLCHAINS = 'profiles/toolchains.json'
- TOOLCHAIN_HOME = 'local/toolchain'  # where `sdk.py toolchain fetch` installs
--TOOLCHAINS_SHA256 = '318e955c019f31e7ed1c5611ceaf6c476389bea88626bf535dd1cfd705baa468'
-+TOOLCHAINS_SHA256 = '124a64970f2ac1bb94d65836f338da1fe08b766ed27ec69b13b96037a5b3c1e4'
- # Additional exclusions, not a complete map of critical code. The exact source,
- # module and whole-output pins remain the stronger reference boundary.
- PROTECTED = (
 diff --git a/tools/check_browser_firmware.py b/tools/check_browser_firmware.py
-index fa316fa..0209770 100644
+index fa316fac..02097708 100644
 --- a/tools/check_browser_firmware.py
 +++ b/tools/check_browser_firmware.py
 @@ -231,6 +231,12 @@ def extension_files(prefix, chosen, extension_sources):

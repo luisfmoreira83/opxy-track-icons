@@ -46,7 +46,9 @@ int main(int, char** argv) {
     }
     mixer.save(folder + "/mixer.ppm");
     Canvas bar(120, 24);
-    ringed(bar, 8, 8, "3", 1, red);
-    write(bar, 28, 8, "23 / 64", 7, light);
+    ringed(bar, 48 * 16 + 8, 7, "3", 1, red);
+    write_digits(bar, 60, 7, "23", 2, light);
+    write(bar, 75, 7, "/", 1, light);
+    write_digits(bar, 82, 7, "64", 2, light);
     bar.save(folder + "/bar.ppm");
 }

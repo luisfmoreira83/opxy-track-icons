@@ -37,9 +37,9 @@ The scene and the bar playing:
 
 - **bar** shows where you are on every screen, as `③ 23 / 64` in small text: the scene's number in a red
   ring, then the bar of the song while one is active, else of the scene. Stopped, it stays at the bar
-  where playing starts. It goes in the lower left corner, or another place the screen leaves empty, and
-  hides where there is none. On an installed machine's own screen it always shows, over the drawing if
-  need be, on a small black ground. In the arranger, a text too long for a column goes without the ring.
+  where playing starts. It is always at the same place: against the right edge, just above the bottom
+  row. Where a screen draws there, it covers that part, on a small black ground. The menus (COM, settings,
+  devices, routing) go without it. In the arranger, a text too long for a column goes without the ring.
 - In the mixer, the volume and send bars end below the icons instead of running through them.
 
 ## Before you install
@@ -47,9 +47,9 @@ The scene and the bar playing:
 Unofficial and experimental: modified firmware can lose data or leave a device unusable. Back up your
 projects first. No teenage engineering files are included here; you need your own OS file (`os.ldr`).
 
-What has been tested: the icons, their text, the arranger's numbers, and the ring and bar on stock's
-screens have run on one OP-XY, as part of a larger personal build. The bar on installed machines' own
-screens passes its host tests but has not run on a device yet. Nor has this standalone version by itself.
+What has been tested: the icons, their text, and the ring and bar at this place have run on one OP-XY,
+as part of a larger personal build. This standalone version passes its host tests and compiles for the
+device, but has not run on one by itself.
 
 ## Build
 
