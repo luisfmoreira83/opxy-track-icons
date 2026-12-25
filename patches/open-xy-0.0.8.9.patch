@@ -565,10 +565,10 @@ index 0000000..c8ddad4
 +.size sdk_mixer_turn_entry, .-sdk_mixer_turn_entry
 diff --git a/sdk/platform/opxy-1.2.1/extension_mixer.cpp b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
 new file mode 100644
-index 0000000..37fff5e
+index 0000000..90171aa
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,434 @@
 +// Stock's mixer titles (OS 1.2.1, mixer.svg). The mixer screen keeps each
 +// track's title node, the numbers 1-8 of `titles_a` at +0x78 and the auxiliary
 +// tracks' icons of `titles_b` at +0x98, and every frame (8d545ce8) shows only
@@ -737,14 +737,16 @@ index 0000000..37fff5e
 +// The bar text on every screen: the scene's number in a ring, then "x / y", in one size on one line.
 +// It goes over the finished frame, only where a whole cell is one colour, so it never covers
 +// anything of the screen's. A screen keeps its cell; one that stays covered is given up for another.
++// An installed machine's own screen always has it: where its drawing crosses the cell, or leaves none,
++// the text keeps a small ground of its own.
 +const u32 kPage = 0x84039230;                      // the page shown; +4 the one over it, 81 for none
-+const u32 kPages = 81, kArrangerPage = 47;
++const u32 kPages = 256, kNoPage = 81, kArrangerPage = 47;  // stock's pages end at 80, installed machines' start at 82
 +const u32 kPlaying = 0x860c9b39;                   // stock's two play flags; its ticks run on without them
 +const u32 kRing = mixer_icons::ring_size, kRingGap = 3, kColumns = 8, kEdge = 3, kSettled = 12, kSpanFrames = 8;
 +const u8 kRows[] = {199, 163, 4};                  // the rings' tops, the first preferred; the arranger's own is 163
 +const u32 kRowCount = sizeof(kRows), kCells = kRowCount * (kColumns + 1);
 +u8 bar_cells[kPages];                              // 1 + the cell last settled on
-+u32 bar_page = kPages, bar_trial, bar_frames, bar_hidden;
++u32 bar_page = kPages, bar_trial, bar_frames, bar_hidden, bar_wait;
 +song_position::Span bar_span;
 +u32 bar_key[3], bar_age;
 +
@@ -775,10 +777,13 @@ index 0000000..37fff5e
 +    }
 +    return 0;
 +}
++void ground(Screen& screen, u32 left, u32 top, u32 width, u32 height) {
++    for (u32 x = left; x < left + width; ++x) for (u32 y = top; y < top + height; ++y) screen.dot(x, y, kDark, 15);
++}
 +void draw_bar() {
 +    const extensions::Page* settings = extension_settings_page();
 +    const u32 page = word(kPage);
-+    if (!settings || !settings->icon_arranger || !(*settings->icon_arranger & 2) || page >= kPages || !word(kProject) || !word(0x86c05cd8)) return;
++    if (!settings || !settings->icon_arranger || !(*settings->icon_arranger & 2) || page >= kPages || page == kNoPage || !word(kProject) || !word(0x86c05cd8)) return;
 +    const u8* const project = reinterpret_cast<const u8*>(static_cast<Address>(word(kProject)));
 +    const song_position::Reader reader = {
 +        project, reinterpret_cast<const song_position::Scale*>(::opxy::platform::at<const u8>(0x840a9ec0)),
@@ -802,28 +807,42 @@ index 0000000..37fff5e
 +    const u32 count = song_position::print_number(project[6] + 1u, number);
 +
 +    Screen screen;
-+    if (page != bar_page) bar_page = page, bar_trial = bar_frames = bar_hidden = 0;
++    if (page != bar_page) bar_page = page, bar_trial = bar_frames = bar_hidden = bar_wait = 0;
 +    const u32 whole = kRing + kRingGap + width;
 +    // The arranger's columns are narrow and its own circle shows the scene: a long text goes alone there.
 +    const bool ringed = page != kArrangerPage || whole <= 60 - 2 * kEdge;
 +    const u32 room = ringed ? whole : width;
++    const bool machine = page > kNoPage, alone = word(kPage + 4) == kNoPage;
 +    u32 cell = bar_cells[page];
++    bool covered = false;
 +    if (cell && !empty(screen, cell_x(cell - 1, room), kRows[(cell - 1) / (kColumns + 1)], room)) {
-+        if (word(kPage + 4) < kPages || ++bar_hidden < 4 * kSettled) return;
-+        cell = bar_cells[page] = 0;
-+    }
-+    bar_hidden = 0;
++        if (!alone) return;
++        const bool long_since = ++bar_hidden >= 4 * kSettled;
++        if (machine) {
++            covered = true;
++            if (long_since)
++                if (const u32 found = find_cell(screen, page, room)) cell = bar_cells[page] = static_cast<u8>(found), covered = false, bar_hidden = 0;
++        } else {
++            if (!long_since) return;
++            cell = bar_cells[page] = 0;
++        }
++    } else bar_hidden = 0;
 +    if (!cell) {
 +        const u32 found = find_cell(screen, page, room);
-+        if (!found || found != bar_trial) { bar_trial = found, bar_frames = 0; return; }
-+        if (++bar_frames < kSettled) return;
-+        cell = bar_cells[page] = static_cast<u8>(found);
-+        bar_frames = 0;
++        ++bar_wait;
++        if (!found || found != bar_trial) bar_trial = found, bar_frames = 0;
++        else ++bar_frames;
++        if (found && bar_frames >= kSettled) cell = found;
++        else if (machine && alone && bar_wait >= 2 * kSettled) cell = 1, covered = true;  // no room: the lower left corner
++        else return;
++        bar_cells[page] = static_cast<u8>(cell);
++        bar_frames = bar_hidden = bar_wait = 0;
 +    }
 +    u32 x = cell_x(cell - 1, room);
-+    const u32 top = kRows[(cell - 1) / (kColumns + 1)], ground = screen.pixel(x, top);
-+    const bool light = (ground >> 5 & 63) > 24;
-+    const u32 ink = light ? kDark : kLight, line = top + (kRing - mixer_icons::digit_height) / 2 - mixer_icons::digit_top;
++    const u32 top = kRows[(cell - 1) / (kColumns + 1)], line = top + (kRing - mixer_icons::digit_height) / 2 - mixer_icons::digit_top;
++    if (covered) ground(screen, x - 1, top - 1, room + 3, kRing + 2);
++    const bool light = (screen.pixel(x, top) >> 5 & 63) > 24;
++    const u32 ink = light ? kDark : kLight;
 +    if (ringed) {
 +        const u32 red = mixer_colour(), mark = red ? on_strip(light ? kTitles : 0, false, red) : ink;
 +        mixer_icons::ringed(screen, x, line, number, count, mark);
@@ -1911,10 +1930,10 @@ index 0000000..4dbec4c
 +}
 diff --git a/tests/fixtures/track_icons_turn.cpp b/tests/fixtures/track_icons_turn.cpp
 new file mode 100644
-index 0000000..3cd4acf
+index 0000000..7aa9c47
 --- /dev/null
 +++ b/tests/fixtures/track_icons_turn.cpp
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,286 @@
 +// Shift and the fourth encoder on stock's mixer and arranger (extension_mixer.cpp): the icon it
 +// chooses, which project it belongs to, and what stock still gets.
 +#include <cstdio>
@@ -2189,6 +2208,12 @@ index 0000000..3cd4acf
 +        pages[1] = 81; CHECK(within(frames(1, [] { clear(0); }), 3, 70, 199, 216));
 +        pages[0] = 14; CHECK(!frames(9 * kSettled, [] { for (u32 i = 0; i < 480 * 256; ++i) pixels[i] = static_cast<unsigned short>(i * 7); }).n);
 +        pages[0] = 81; CHECK(!frames(kSettled + 1, [] { clear(0); }).n);
++        // An installed machine's screen: the corner too. Crossed by its drawing, or full, the text stays, on a ground of its own.
++        void (*const noise)() = [] { for (u32 i = 0; i < 480 * 256; ++i) pixels[i] = static_cast<unsigned short>(i * 7); };
++        pages[0] = 82; CHECK(within(frames(kSettled + 1, [] { clear(0); }), 3, 70, 199, 216));
++        CHECK(within(frames(1, [] { clear(0); box(0, 190, 480, 220, 0xffff); box(0, 205, 480, 206, 0); }), 2, 72, 198, 217));
++        pages[0] = 255; CHECK(!frames(kSettled, noise).n && within(frames(2 * kSettled, noise), 2, 72, 198, 217));
++        pages[1] = 20; CHECK(!frames(9 * kSettled, noise).n); pages[1] = 81;
 +        pages[0] = 47;
 +        host_project = nullptr, project_words[0] = was, set = 1, arranger = 1;
 +    }
