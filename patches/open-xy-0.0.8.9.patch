@@ -565,10 +565,10 @@ index 0000000..c8ddad4
 +.size sdk_mixer_turn_entry, .-sdk_mixer_turn_entry
 diff --git a/sdk/platform/opxy-1.2.1/extension_mixer.cpp b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
 new file mode 100644
-index 0000000..350bfdf
+index 0000000..37fff5e
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,415 @@
 +// Stock's mixer titles (OS 1.2.1, mixer.svg). The mixer screen keeps each
 +// track's title node, the numbers 1-8 of `titles_a` at +0x78 and the auxiliary
 +// tracks' icons of `titles_b` at +0x98, and every frame (8d545ce8) shows only
@@ -740,7 +740,7 @@ index 0000000..350bfdf
 +const u32 kPage = 0x84039230;                      // the page shown; +4 the one over it, 81 for none
 +const u32 kPages = 81, kArrangerPage = 47;
 +const u32 kPlaying = 0x860c9b39;                   // stock's two play flags; its ticks run on without them
-+const u32 kRing = 17, kRingGap = 3, kColumns = 8, kEdge = 3, kSettled = 12, kSpanFrames = 8;
++const u32 kRing = mixer_icons::ring_size, kRingGap = 3, kColumns = 8, kEdge = 3, kSettled = 12, kSpanFrames = 8;
 +const u8 kRows[] = {199, 163, 4};                  // the rings' tops, the first preferred; the arranger's own is 163
 +const u32 kRowCount = sizeof(kRows), kCells = kRowCount * (kColumns + 1);
 +u8 bar_cells[kPages];                              // 1 + the cell last settled on
@@ -795,11 +795,11 @@ index 0000000..350bfdf
 +    const song_position::Position position = reader.at(bar_span, playing[0] || playing[1] ? word(0x86bd0068) : 0);
 +    if (!position.bars) return;
 +    char text[24], number[4];
-+    unsigned width = 0, digits = 0;
++    unsigned width = 0;
 +    // Room for the last bar's text, so nothing moves as the bars go by.
 +    mixer_icons::fit(text, song_position::print({position.bars, position.bars}, text), 200, width);
 +    const u32 length = song_position::print(position, text);
-+    const u32 count = mixer_icons::fit(number, song_position::print_number(project[6] + 1u, number), 200, digits);
++    const u32 count = song_position::print_number(project[6] + 1u, number);
 +
 +    Screen screen;
 +    if (page != bar_page) bar_page = page, bar_trial = bar_frames = bar_hidden = 0;
@@ -826,8 +826,7 @@ index 0000000..350bfdf
 +    const u32 ink = light ? kDark : kLight, line = top + (kRing - mixer_icons::digit_height) / 2 - mixer_icons::digit_top;
 +    if (ringed) {
 +        const u32 red = mixer_colour(), mark = red ? on_strip(light ? kTitles : 0, false, red) : ink;
-+        mixer_icons::ring(screen, x, top, kRing, mark);
-+        mixer_icons::write(screen, x + (kRing + 1 - digits) / 2, line, number, count, mark);
++        mixer_icons::ringed(screen, x, line, number, count, mark);
 +        x += kRing + kRingGap;
 +    }
 +    mixer_icons::write(screen, x, line, text, length, ink);
@@ -1404,10 +1403,10 @@ index 0000000..e84deec
 +}  // namespace mixer_icons
 diff --git a/sdk/platform/opxy-1.2.1/mixer_icons.hpp b/sdk/platform/opxy-1.2.1/mixer_icons.hpp
 new file mode 100644
-index 0000000..e9fa990
+index 0000000..8965320
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/mixer_icons.hpp
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,186 @@
 +#pragma once
 +// Track icons under the mixer's numbers 1-8: which icon a track's preset name
 +// asks for, and how icon and label are drawn. No stock calls, so the host tests it.
@@ -1512,20 +1511,54 @@ index 0000000..e9fa990
 +    }
 +}
 +
-+// A ring one pixel thick inside the square of `size` (odd) at x, y.
++const unsigned digit_top = 1, digit_height = 7, digit_middle = 74;  // the digits' own lines in a text cell, and their middle in sixteenths
++// Where text[0, end) looks centred: the middle of its drawn pixels, in sixteenths from its left. An
++// edge column counts by its strongest pixel, so a narrow 1 or a soft side is not measured by its cell.
++inline unsigned ink_centre(const char* text, unsigned end) {
++    unsigned x = 0, first = 0, last = 0;
++    bool any = false;
++    for (unsigned i = 0; i < end; ++i) {
++        const Glyph* g = glyph(text[i]);
++        if (!g) continue;
++        for (unsigned column = 0; column < g->width; ++column, ++x) {
++            unsigned most = 0;
++            for (unsigned y = 0; y < text_height; ++y) {
++                const unsigned c = nibble(text_pixels + g->offset, y * g->width + column);
++                if (c > most) most = c;
++            }
++            if (!most) continue;
++            if (!any) first = x * 16 + 16 - most * 16 / 15;
++            last = x * 16 + most * 16 / 15;
++            any = true;
++        }
++    }
++    return (first + last) / 2;
++}
++// A ring one pixel thick, 17 across, centred on (x, y) in sixteenths of a pixel.
++const unsigned ring_size = 17;
 +template <class Canvas>
-+void ring(Canvas& canvas, unsigned x, unsigned y, unsigned size, unsigned ink) {
-+    const int centre = static_cast<int>(size / 2), radius = centre * 16 - 4;  // in sixteenths
-+    for (int v = -centre; v <= centre; ++v) for (int h = -centre; h <= centre; ++h) {
++void ring(Canvas& canvas, unsigned x, unsigned y, unsigned ink) {
++    const int radius = static_cast<int>(ring_size) * 8 - 12;  // to the middle of its line, a little in
++    const unsigned left = (x - ring_size * 8) / 16, top = (y - ring_size * 8) / 16;
++    for (unsigned v = top; v <= top + ring_size; ++v) for (unsigned h = left; h <= left + ring_size; ++h) {
++        const int dx = static_cast<int>(h * 16 + 8) - static_cast<int>(x), dy = static_cast<int>(v * 16 + 8) - static_cast<int>(y);
 +        // The distance to the circle, by its first-order term: (d2 - r2) / 2r.
-+        int off = ((h * h + v * v) * 256 - radius * radius) / (2 * radius);
++        int off = (dx * dx + dy * dy - radius * radius) / (2 * radius);
 +        if (off < 0) off = -off;
 +        const int coverage = off < 4 ? 15 : 15 - (off - 4) * 5 / 4;
-+        if (coverage > 0) canvas.dot(x + static_cast<unsigned>(centre + h), y + static_cast<unsigned>(centre + v), ink, static_cast<unsigned>(coverage));
++        if (coverage > 0) canvas.dot(h, v, ink, static_cast<unsigned>(coverage));
 +    }
 +}
++// `number`, its cells' top at y, in a ring around the middle of what it draws: within the
++// ring_size + 1 pixels from x.
++template <class Canvas>
++void ringed(Canvas& canvas, unsigned x, unsigned y, const char* number, unsigned end, unsigned ink) {
++    const unsigned middle = ink_centre(number, end), room = (ring_size + 1) * 8;
++    const unsigned at = x + (room - middle + 8) / 16;
++    ring(canvas, at * 16 + middle, y * 16 + digit_middle, ink);
++    write(canvas, at, y, number, end, ink);
++}
 +
-+const unsigned digit_top = 1, digit_height = 7;  // the digits' own lines in a text cell
 +const unsigned text_drop = 17, text_room = 56;  // the label's top below the icon's, and its width
 +enum Text : unsigned char { text_off, text_type, text_preset };
 +// One track's icon centred on `centre` from `top` down, and its label. `turned`: the choice is
@@ -1878,10 +1911,10 @@ index 0000000..4dbec4c
 +}
 diff --git a/tests/fixtures/track_icons_turn.cpp b/tests/fixtures/track_icons_turn.cpp
 new file mode 100644
-index 0000000..16d3f34
+index 0000000..3cd4acf
 --- /dev/null
 +++ b/tests/fixtures/track_icons_turn.cpp
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,280 @@
 +// Shift and the fourth encoder on stock's mixer and arranger (extension_mixer.cpp): the icon it
 +// chooses, which project it belongs to, and what stock still gets.
 +#include <cstdio>
@@ -2036,6 +2069,35 @@ index 0000000..16d3f34
 +    for (u32 t = 0; t < 8; ++t) {
 +        CHECK(on_strip(t, true, stock_red) == stock_red);
 +        CHECK(on_strip(t, false, stock_red) == (t < 3 ? stock_red : 0xff1a238fu));
++    }
++    // The scene's number in its ring: the drawn pixels' middles agree within 0.15 of a pixel, for every scene.
++    struct Ink {
++        unsigned most[40][40];
++        void dot(unsigned x, unsigned y, unsigned, unsigned c) { if (x < 40 && y < 40 && c > most[y][x]) most[y][x] = c; }
++        double middle(bool rows) const {
++            double first = -1, last = 0;
++            for (int i = 0; i < 40; ++i) {
++                unsigned c = 0;
++                for (int k = 0; k < 40; ++k) { const unsigned v = rows ? most[i][k] : most[k][i]; if (v > c) c = v; }
++                if (!c) continue;
++                if (first < 0) first = i + 1 - c / 15.;
++                last = i + c / 15.;
++            }
++            return (first + last) / 2;
++        }
++    };
++    for (u32 v = 1; v <= 99; ++v) {
++        char number[4]; const u32 n = song_position::print_number(v, number);
++        static Ink ring, digits, both; ring = Ink(), digits = Ink(), both = Ink();
++        const u32 middle = mixer_icons::ink_centre(number, n);
++        mixer_icons::write(digits, 10, 10, number, n, 0);
++        mixer_icons::ring(ring, 160 + middle, 160 + mixer_icons::digit_middle, 0);
++        const double across = ring.middle(false) - digits.middle(false), down = ring.middle(true) - digits.middle(true);
++        CHECK(across < .15 && across > -.15 && down < .15 && down > -.15);
++        mixer_icons::ringed(both, 10, 10, number, n, 0);
++        for (u32 y = 0; y < 40; ++y) for (u32 x = 0; x < 40; ++x) CHECK(!both.most[y][x] || (x >= 10 && x < 10 + mixer_icons::ring_size + 1));
++        // The number stays clear of the ring.
++        for (u32 y = 0; y < 40; ++y) for (u32 x = 0; x < 40; ++x) CHECK(ring.most[y][x] < 3 || digits.most[y][x] < 3);
 +    }
 +    // The playhead's bar. Scene 0: track 1 has 16 steps, track 2 64, track 3 128 but off. Scene 1:
 +    // 16 steps at half speed. Scene 2: 24 steps, a bar and a half. Scene 3: every track off.
