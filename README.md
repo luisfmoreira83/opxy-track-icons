@@ -16,6 +16,10 @@ Set 1 on the mixer's greys:
 
 ![Icons on the mixer's strips](images/mixer.png)
 
+The scene and the bar playing:
+
+![Scene 3, bar 23 of 64](images/bar.png)
+
 ## On the device
 
 - **The icon picks itself** from the track's preset: its folder first, then words in its name
@@ -31,8 +35,10 @@ Set 1 on the mixer's greys:
   | text | off, type, preset |
   | arranger | off, icons, bar, or both |
 
-- **bar** shows where you are, as `23 / 64`, in small text in the arranger: bars of the song while one
-  is active, else of the scene. It hides when stock leaves it no empty place. It does not show in song mode.
+- **bar** shows where you are on every screen, as `③ 23 / 64` in small text: the scene's number in a red
+  ring, then the bar of the song while one is active, else of the scene. Stopped, it stays at the bar
+  where playing starts. It goes in the lower left corner, or another place the screen leaves empty, and
+  hides where there is none. In the arranger, a text too long for a column goes without the ring.
 - In the mixer, the volume and send bars end below the icons instead of running through them.
 
 ## Before you install
@@ -40,9 +46,9 @@ Set 1 on the mixer's greys:
 Unofficial and experimental: modified firmware can lose data or leave a device unusable. Back up your
 projects first. No teenage engineering files are included here; you need your own OS file (`os.ldr`).
 
-What has been tested: the icons, their text and the arranger's numbers have run on one OP-XY, as part
-of a larger personal build. This standalone version compiles, links and passes its host tests, but has
-not run on a device by itself. The bar text's present position has not run on a device either.
+What has been tested: the icons, their text, the arranger's numbers and an earlier bar text, in the
+arranger only, have run on one OP-XY, as part of a larger personal build. The ring, and the bar on every
+screen, pass their host tests but have not run on a device yet. Nor has this standalone version by itself.
 
 ## Build
 

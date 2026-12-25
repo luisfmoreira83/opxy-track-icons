@@ -1,5 +1,5 @@
 diff --git a/builder/core.mjs b/builder/core.mjs
-index c5fe99b..be09f53 100644
+index c5fe99b..f43d45f 100644
 --- a/builder/core.mjs
 +++ b/builder/core.mjs
 @@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
@@ -7,7 +7,7 @@ index c5fe99b..be09f53 100644
  // (write_builder inlines this same file's content for the offline export).
  import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
 -export const PROFILE_SHA256 = '753ee24b9d492ec3a70d3712d5f0f773e0a74e39f7dc88cb695018539d48126e';
-+export const PROFILE_SHA256 = '6708a71717e4e0e57ea68d9829da4d9c368377487da023c72f5e55f90f7c5965';
++export const PROFILE_SHA256 = 'f34e12895f92b87458d768de4630346c3590ec3d083a2f3510579f6a973b06b8';
  export function requireThat(ok, message) { if (!ok) throw new Error(message); }
  const check = requireThat;
  const utf8 = new TextEncoder();
@@ -59,10 +59,10 @@ index c5fe99b..be09f53 100644
      for (const [path, preset] of Object.entries(presetFiles(machine))) {
        files[path] = utf8.encode(JSON.stringify(preset, null, 2) + '\n');
 diff --git a/docs/abi-1.2.1.md b/docs/abi-1.2.1.md
-index 23b1a24..8bd2d56 100644
+index 23b1a24..923606f 100644
 --- a/docs/abi-1.2.1.md
 +++ b/docs/abi-1.2.1.md
-@@ -3437,6 +3437,30 @@ decodes them with constant tables (no division) and passes the machine sixteen
+@@ -3437,6 +3437,34 @@ decodes them with constant tables (no division) and passes the machine sixteen
  words. In a profiling build's control sweep the eight controls come from the
  sweep and the row still from the track.
  
@@ -70,10 +70,13 @@ index 23b1a24..8bd2d56 100644
 +
 +With an extension's `mixer_titles` colour and its page's `icon_set`, `extension_mixer.cpp` draws
 +icons under the numbers 1-8 of the mixer, and of the arranger (`pattern.svg`, screen 47, whose
-+titles are at +0x638 and +0x658) when `icon_arranger` has bit 0. With bit 1 the arranger also
-+shows the bar playing of the song's, or of the scene's, in a column stock leaves empty (`song_position.hpp`): the sequencer `86bd0064` (+4 ticks in
-+the scene), the song's playing place `860c9b44` (controller +0x3068; +0x3064 is the next), bar ticks
-+`8d5aadac`, and each scene's length as stock's `11a0a740` measures it. An encoder turn with Shift reaches
++titles are at +0x638 and +0x658) when `icon_arranger` has bit 0. With bit 1 every
++screen also shows the scene's number in a ring and the bar playing of the song's, or of the scene's
++(`song_position.hpp`), drawn over the finished frame in a cell the screen (page `84039230`, the one
++over it `84039234`, 81 for none) leaves one colour: the sequencer `86bd0064` (+4 ticks in the scene;
++the count runs on while stopped, so it is read only with a play flag, `860c9b39` or `860c9b3a`, set),
++the song's playing place `860c9b44` (controller +0x3068; +0x3064 is the next), bar ticks `8d5aadac`,
++and each scene's length as stock's `11a0a740` measures it. An encoder turn with Shift reaches
 +a controller as positions 4..7, which the mixer's and the arranger's stock handlers both fold
 +into 0..3; position 7 is taken before that, on the mixer's M1 page and in the arranger, for the
 +selected instrument track's icon.
@@ -86,6 +89,7 @@ index 23b1a24..8bd2d56 100644
 +| `8c093898` | Mixer encoder handler call (after the dispatcher's entry) | `ffe37afe01e80000` |
 +| `8c095ab8` | Arranger encoder method entry | `810c186001541802` |
 +| `8d55d69c` | Arranger frame's last draw call | `fee3c013` |
++| `8d5214d2` | The frame's timer call (`8d57f170`), after every screen's draw: the bar text | `02e34fee` |
 +
 +The choices are kept beside the project ([`open-xy.icons`](projects.md#open-xyicons)). They
 +belong to the project at `840a0524` as of the generation at `840a0538`.
@@ -200,10 +204,10 @@ index 247d8ad..2e16b46 100644
  
  Version 1. `pool` holds the values of the project's
 diff --git a/profiles/opxy-1.2.1.json b/profiles/opxy-1.2.1.json
-index 52af9e8..ccd2e8f 100644
+index 52af9e8..b142822 100644
 --- a/profiles/opxy-1.2.1.json
 +++ b/profiles/opxy-1.2.1.json
-@@ -2362,6 +2362,118 @@
+@@ -2362,6 +2362,132 @@
          "selected_note_off"
        ]
      },
@@ -313,6 +317,20 @@ index 52af9e8..ccd2e8f 100644
 +      "length": 4,
 +      "before": "fee3c013",
 +      "symbol": "sdk_arranger_draw",
++      "call": true,
++      "service": "extensions",
++      "events": [
++        "mixer_titles"
++      ]
++    },
++    {
++      "kind": "hook",
++      "name": "End of the frame's screens: the bar text over them",
++      "address": "0x8d5214d2",
++      "file_offset": "0x15872e",
++      "length": 4,
++      "before": "02e34fee",
++      "symbol": "sdk_screens_drawn",
 +      "call": true,
 +      "service": "extensions",
 +      "events": [
@@ -547,10 +565,10 @@ index 0000000..c8ddad4
 +.size sdk_mixer_turn_entry, .-sdk_mixer_turn_entry
 diff --git a/sdk/platform/opxy-1.2.1/extension_mixer.cpp b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
 new file mode 100644
-index 0000000..849a420
+index 0000000..350bfdf
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,416 @@
 +// Stock's mixer titles (OS 1.2.1, mixer.svg). The mixer screen keeps each
 +// track's title node, the numbers 1-8 of `titles_a` at +0x78 and the auxiliary
 +// tracks' icons of `titles_b` at +0x98, and every frame (8d545ce8) shows only
@@ -579,6 +597,7 @@ index 0000000..849a420
 +float sdk_mixer_volume_drop(float below, float height) __asm__("sdk_mixer_volume_drop");
 +void sdk_mixer_turn(void* controller, opxy::u32 position, const opxy::i32* event) __asm__("sdk_mixer_turn");
 +void sdk_arranger_draw(unsigned char* screen, opxy::u32 mode) __asm__("sdk_arranger_draw");
++void sdk_screens_drawn(opxy::u32 now, opxy::u32 before) __asm__("sdk_screens_drawn");
 +void sdk_arranger_turn(void* controller, opxy::u32 position, const opxy::i32* event) __asm__("sdk_arranger_turn");
 +void sdk_arranger_stock_turn(void* controller, opxy::u32 position, const opxy::i32* event) __asm__("sdk_arranger_stock_turn");
 +}
@@ -715,37 +734,103 @@ index 0000000..849a420
 +    return page && page->icon_arranger && (*page->icon_arranger & 1);
 +}
 +
-+// The arranger's bar text, "x / y", beside the scene's circle: in the first track's column that stock
-+// leaves empty there, below the patterns' row and above the menu at the bottom (y 191 down). The
-+// cell must be all one colour, so the text never covers a pattern, a box or a number.
-+const u32 kBarTop = 167, kBarWidth = 50, kBarHeight = mixer_icons::text_height + 6;
-+const u8 kBarColumns[] = {0, 1, 2, 6, 5};
-+bool empty(const Screen& screen, u32 left, u32 top) {
-+    const u32 ground = screen.pixel(left, top);
-+    for (u32 x = 0; x < kBarWidth; x += 2)
-+        for (u32 y = 0; y < kBarHeight; y += 2)
-+            if (screen.pixel(left + x, top + y) != ground) return false;
++// The bar text on every screen: the scene's number in a ring, then "x / y", in one size on one line.
++// It goes over the finished frame, only where a whole cell is one colour, so it never covers
++// anything of the screen's. A screen keeps its cell; one that stays covered is given up for another.
++const u32 kPage = 0x84039230;                      // the page shown; +4 the one over it, 81 for none
++const u32 kPages = 81, kArrangerPage = 47;
++const u32 kPlaying = 0x860c9b39;                   // stock's two play flags; its ticks run on without them
++const u32 kRing = 17, kRingGap = 3, kColumns = 8, kEdge = 3, kSettled = 12, kSpanFrames = 8;
++const u8 kRows[] = {199, 163, 4};                  // the rings' tops, the first preferred; the arranger's own is 163
++const u32 kRowCount = sizeof(kRows), kCells = kRowCount * (kColumns + 1);
++u8 bar_cells[kPages];                              // 1 + the cell last settled on
++u32 bar_page = kPages, bar_trial, bar_frames, bar_hidden;
++song_position::Span bar_span;
++u32 bar_key[3], bar_age;
++
++// Cell `cell` for a text `width` wide: a row's columns from the left, then its right edge. The
++// arranger's columns are drawn, so it is centred in them.
++u32 cell_x(u32 cell, u32 width) {
++    const u32 column = cell % (kColumns + 1);
++    return column == kColumns ? 480 - kEdge - 1 - width : column * 60 + (bar_page == kArrangerPage ? (60 - width) / 2 : kEdge);
++}
++bool empty(const Screen& screen, u32 left, u32 top, u32 width) {
++    if (left + width + 2 > 480) return false;
++    const u32 ground = screen.pixel(left - 2, top - 2);
++    for (u32 x = left - 2; x < left + width + 2; x += 2)
++        for (u32 y = top - 2; y < top + kRing + 2; y += 2)
++            if (screen.pixel(x, y) != ground) return false;
 +    return true;
 +}
++// The first empty cell, 1 + its number, or 0.
++u32 find_cell(const Screen& screen, u32 page, u32 width) {
++    const u32 first = page == kArrangerPage ? 1 : 0;
++    for (u32 r = 0; r < kRowCount; ++r) {
++        const u32 row = (r + first) % kRowCount;
++        for (u32 c = 0; c <= kColumns; ++c) {
++            // The row's left, its right edge, then between.
++            const u32 cell = row * (kColumns + 1) + (first ? c : c == 0 ? 0 : c == 1 ? kColumns : c - 1);
++            if (empty(screen, cell_x(cell, width), kRows[row], width)) return cell + 1;
++        }
++    }
++    return 0;
++}
 +void draw_bar() {
-+    const extensions::Page* page = extension_settings_page();
-+    if (!page || !page->icon_arranger || !(*page->icon_arranger & 2) || !word(kProject) || !word(0x86c05cd8)) return;
-+    Screen screen;
-+    u32 cell = 0;
-+    for (u8 column : kBarColumns)
-+        if (empty(screen, column * 60 + 5, kBarTop - 3)) { cell = column * 60 + 5; break; }
-+    if (!cell) return;
-+    const u32 ground = screen.pixel(cell, kBarTop - 3);
++    const extensions::Page* settings = extension_settings_page();
++    const u32 page = word(kPage);
++    if (!settings || !settings->icon_arranger || !(*settings->icon_arranger & 2) || page >= kPages || !word(kProject) || !word(0x86c05cd8)) return;
++    const u8* const project = reinterpret_cast<const u8*>(static_cast<Address>(word(kProject)));
 +    const song_position::Reader reader = {
-+        reinterpret_cast<const u8*>(static_cast<Address>(word(kProject))), reinterpret_cast<const song_position::Scale*>(::opxy::platform::at<const u8>(0x840a9ec0)),
++        project, reinterpret_cast<const song_position::Scale*>(::opxy::platform::at<const u8>(0x840a9ec0)),
 +        stock<u32()>(0x8d5aadac)(), stock<u32(u32)>(0x8d5aadd4)};
-+    // The sequencer's ticks in the scene, and the song's place it plays.
-+    const song_position::Position position = reader.read(word(0x86bd0068), word(0x860c9b44));
++    // The song's length is read again a few times a second, and at once when the scene, song or place changes.
++    const u32 place = word(0x860c9b44), key[3] = {word(kProject), word(kProject + 0x14), project[6] | static_cast<u32>(project[7]) << 8 | place << 16};
++    if (!bar_age || key[0] != bar_key[0] || key[1] != bar_key[1] || key[2] != bar_key[2]) {
++        bar_span = reader.span(place);
++        bar_age = kSpanFrames;
++        for (u32 i = 0; i < 3; ++i) bar_key[i] = key[i];
++    }
++    --bar_age;
++    const volatile u8* const playing = ::opxy::platform::at<const volatile u8>(kPlaying);
++    const song_position::Position position = reader.at(bar_span, playing[0] || playing[1] ? word(0x86bd0068) : 0);
 +    if (!position.bars) return;
-+    char text[24];
-+    unsigned width = 0;
-+    const u32 length = mixer_icons::fit(text, song_position::print(position, text), kBarWidth, width);
-+    mixer_icons::write(screen, cell + (kBarWidth - width) / 2, kBarTop, text, length, (ground >> 5 & 63) > 24 ? kDark : kLight);
++    char text[24], number[4];
++    unsigned width = 0, digits = 0;
++    // Room for the last bar's text, so nothing moves as the bars go by.
++    mixer_icons::fit(text, song_position::print({position.bars, position.bars}, text), 200, width);
++    const u32 length = song_position::print(position, text);
++    const u32 count = mixer_icons::fit(number, song_position::print_number(project[6] + 1u, number), 200, digits);
++
++    Screen screen;
++    if (page != bar_page) bar_page = page, bar_trial = bar_frames = bar_hidden = 0;
++    const u32 whole = kRing + kRingGap + width;
++    // The arranger's columns are narrow and its own circle shows the scene: a long text goes alone there.
++    const bool ringed = page != kArrangerPage || whole <= 60 - 2 * kEdge;
++    const u32 room = ringed ? whole : width;
++    u32 cell = bar_cells[page];
++    if (cell && !empty(screen, cell_x(cell - 1, room), kRows[(cell - 1) / (kColumns + 1)], room)) {
++        if (word(kPage + 4) < kPages || ++bar_hidden < 4 * kSettled) return;
++        cell = bar_cells[page] = 0;
++    }
++    bar_hidden = 0;
++    if (!cell) {
++        const u32 found = find_cell(screen, page, room);
++        if (!found || found != bar_trial) { bar_trial = found, bar_frames = 0; return; }
++        if (++bar_frames < kSettled) return;
++        cell = bar_cells[page] = static_cast<u8>(found);
++        bar_frames = 0;
++    }
++    u32 x = cell_x(cell - 1, room);
++    const u32 top = kRows[(cell - 1) / (kColumns + 1)], ground = screen.pixel(x, top);
++    const bool light = (ground >> 5 & 63) > 24;
++    const u32 ink = light ? kDark : kLight, line = top + (kRing - mixer_icons::digit_height) / 2 - mixer_icons::digit_top;
++    if (ringed) {
++        const u32 red = mixer_colour(), mark = red ? on_strip(light ? kTitles : 0, false, red) : ink;
++        mixer_icons::ring(screen, x, top, kRing, mark);
++        mixer_icons::write(screen, x + (kRing + 1 - digits) / 2, line, number, count, mark);
++        x += kRing + kRingGap;
++    }
++    mixer_icons::write(screen, x, line, text, length, ink);
 +}
 +
 +// The active project (stock's pointer, and the generation its swap counts): when it changes, the
@@ -880,7 +965,6 @@ index 0000000..849a420
 +    const u32 colour = on ? set_titles(screen, 0x638, arranger_titles, 0, selected, true) : 0;
 +    stock<void(void*, u32)>(0x8d51fe1c)(screen, mode);
 +    if (colour) draw_icons(kArrangerPlace, selected, colour);
-+    draw_bar();
 +    if (turned_frames) --turned_frames;
 +}
 +
@@ -893,6 +977,13 @@ index 0000000..849a420
 +void sdk_arranger_turn(void* controller, u32 position, const i32* event) {
 +    if (position == 7 && arranger_on() && turn_icon(event)) return;
 +    sdk_arranger_stock_turn(controller, position, event);
++}
++
++// In place of stock's per-frame timer call (8d57f170) after its pass over the screens: the frame is
++// drawn and not yet shown.
++void sdk_screens_drawn(u32 now, u32 before) {
++    stock<void(u32, u32)>(0x8d57f170)(now, before);
++    draw_bar();
 +}
 diff --git a/sdk/platform/opxy-1.2.1/extension_page.cpp b/sdk/platform/opxy-1.2.1/extension_page.cpp
 new file mode 100644
@@ -1313,10 +1404,10 @@ index 0000000..e84deec
 +}  // namespace mixer_icons
 diff --git a/sdk/platform/opxy-1.2.1/mixer_icons.hpp b/sdk/platform/opxy-1.2.1/mixer_icons.hpp
 new file mode 100644
-index 0000000..b008009
+index 0000000..e9fa990
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/mixer_icons.hpp
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,152 @@
 +#pragma once
 +// Track icons under the mixer's numbers 1-8: which icon a track's preset name
 +// asks for, and how icon and label are drawn. No stock calls, so the host tests it.
@@ -1421,6 +1512,20 @@ index 0000000..b008009
 +    }
 +}
 +
++// A ring one pixel thick inside the square of `size` (odd) at x, y.
++template <class Canvas>
++void ring(Canvas& canvas, unsigned x, unsigned y, unsigned size, unsigned ink) {
++    const int centre = static_cast<int>(size / 2), radius = centre * 16 - 4;  // in sixteenths
++    for (int v = -centre; v <= centre; ++v) for (int h = -centre; h <= centre; ++h) {
++        // The distance to the circle, by its first-order term: (d2 - r2) / 2r.
++        int off = ((h * h + v * v) * 256 - radius * radius) / (2 * radius);
++        if (off < 0) off = -off;
++        const int coverage = off < 4 ? 15 : 15 - (off - 4) * 5 / 4;
++        if (coverage > 0) canvas.dot(x + static_cast<unsigned>(centre + h), y + static_cast<unsigned>(centre + v), ink, static_cast<unsigned>(coverage));
++    }
++}
++
++const unsigned digit_top = 1, digit_height = 7;  // the digits' own lines in a text cell
 +const unsigned text_drop = 17, text_room = 56;  // the label's top below the icon's, and its width
 +enum Text : unsigned char { text_off, text_type, text_preset };
 +// One track's icon centred on `centre` from `top` down, and its label. `turned`: the choice is
@@ -1608,10 +1713,10 @@ index c16fd2d..671d191 100644
      }
 diff --git a/sdk/platform/opxy-1.2.1/song_position.hpp b/sdk/platform/opxy-1.2.1/song_position.hpp
 new file mode 100644
-index 0000000..46bdef9
+index 0000000..f4446a2
 --- /dev/null
 +++ b/sdk/platform/opxy-1.2.1/song_position.hpp
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,85 @@
 +// Where the playhead is, in bars: in the song while one is active and its scene is the current
 +// one, else in the scene. Reads stock's project and sequencer only, so the host tests it.
 +#pragma once
@@ -1630,6 +1735,7 @@ index 0000000..46bdef9
 +struct Scale { u32 speed, per; };                                 // x3 is {3, 1}, a third {1, 3}
 +const u32 kScales = 16;
 +struct Position { u32 bar, bars; };                               // from 1; bars 0 for none
++struct Span { u32 before, total; };
 +
 +struct Reader {
 +    const u8* project;
@@ -1656,9 +1762,8 @@ index 0000000..46bdef9
 +        if (!length) length = kEmpty;
 +        return mode == 2 ? whole(length) : length;
 +    }
-+    // `ticks` into the current scene, and the song's place stock is playing.
-+    Position read(u32 ticks, u32 place) const {
-+        if (!bar_ticks) return {0, 0};
++    // The current scene's start and the whole's length, in ticks: of the song at `place`, else of the scene.
++    Span span(u32 place) const {
 +        const u32 current = project[6], song = project[7];
 +        u32 before = 0, total = 0;
 +        if (song < kSongCount) {  // else bit 4: no song
@@ -1671,22 +1776,30 @@ index 0000000..46bdef9
 +                }
 +        }
 +        if (!total) total = scene(current);
-+        const u32 bars = (total + bar_ticks - 1) / bar_ticks, bar = (before + ticks) / bar_ticks + 1;
++        return {before, total};
++    }
++    // `ticks` into the current scene. Stock's count runs on while stopped, and starts from 0 on
++    // play, so callers pass 0 when stopped: the bar where playing would start.
++    Position at(const Span& s, u32 ticks) const {
++        if (!bar_ticks) return {0, 0};
++        const u32 bars = (s.total + bar_ticks - 1) / bar_ticks, bar = (s.before + ticks) / bar_ticks + 1;
 +        return {bar < bars ? bar : bars, bars};
 +    }
++    Position read(u32 ticks, u32 place) const { return at(span(place), ticks); }
 +};
 +
++// `value` into text; its length.
++inline u32 print_number(u32 value, char* text) {
++    u32 n = 0, scale = 1;
++    while (value / scale > 9) scale *= 10;
++    for (; scale; scale /= 10) text[n++] = static_cast<char>('0' + value / scale % 10);
++    return n;
++}
 +// "x / y" into text (at least 16 characters); its length.
 +inline u32 print(const Position& p, char* text) {
-+    u32 n = 0;
-+    const u32 values[2] = {p.bar, p.bars};
-+    for (u32 v = 0; v < 2; ++v) {
-+        u32 scale = 1;
-+        while (values[v] / scale > 9) scale *= 10;
-+        for (; scale; scale /= 10) text[n++] = static_cast<char>('0' + values[v] / scale % 10);
-+        if (!v) for (const char* s = " / "; *s; ++s) text[n++] = *s;
-+    }
-+    return n;
++    u32 n = print_number(p.bar, text);
++    for (const char* s = " / "; *s; ++s) text[n++] = *s;
++    return n + print_number(p.bars, text + n);
 +}
 +}  // namespace song_position
 diff --git a/sdk/platform/opxy-1.2.1/track_icons.hpp b/sdk/platform/opxy-1.2.1/track_icons.hpp
@@ -1765,10 +1878,10 @@ index 0000000..4dbec4c
 +}
 diff --git a/tests/fixtures/track_icons_turn.cpp b/tests/fixtures/track_icons_turn.cpp
 new file mode 100644
-index 0000000..1d73dce
+index 0000000..16d3f34
 --- /dev/null
 +++ b/tests/fixtures/track_icons_turn.cpp
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,251 @@
 +// Shift and the fourth encoder on stock's mixer and arranger (extension_mixer.cpp): the icon it
 +// chooses, which project it belongs to, and what stock still gets.
 +#include <cstdio>
@@ -1789,7 +1902,9 @@ index 0000000..1d73dce
 +extensions::Page page = {"t", "t.svg", 1, 1, nullptr, nullptr, nullptr, 0, &set, &text, &arranger};
 +// A project of 7 scenes for the arranger's bar text, and stock's sequencer.
 +alignas(8) unsigned char song_project[0x541000];
-+u32 sequencer[2], song_place;
++u32 sequencer[2], song_place, pages[2] = {47, 81}, timers;
++u8 playing[2] = {1, 0};
++void stock_timer(u32, u32) { ++timers; }
 +const u32 scales[32] = {3, 1, 2, 1, 4, 3, 1, 1, 3, 4, 1, 2, 1, 3, 1, 4, 1, 5, 1, 6, 1, 7, 1, 8, 1, 9, 1, 12, 1, 16, 1, 32};
 +u32 stock_bar() { return 7680; }
 +u32 stock_whole_bars(u32 ticks) { return ticks < 7680 ? 7680 : ticks / 7680 * 7680; }
@@ -1805,6 +1920,15 @@ index 0000000..1d73dce
 +    u32 n = 0;
 +    for (u32 x = track * 60; x < track * 60 + 60; ++x) for (u32 y = 0; y < 220; ++y) n += pixel(x, y) != v;
 +    return n;
++}
++void box(u32 x0, u32 y0, u32 x1, u32 y1, unsigned short v) { for (u32 x = x0; x < x1; ++x) for (u32 y = y0; y < y1; ++y) pixel(x, y) = v; }
++// The arranger as the device shows it: black, the columns' lines, the patterns' row, the scene's
++// box, a number at the right and the menu along the bottom.
++void stock_arranger() {
++    clear(0);
++    for (u32 x = 60; x < 480; x += 60) box(x - 1, 0, x + 1, 191, 0x6b6d);
++    box(0, 95, 480, 125, 0xce79), box(213, 148, 263, 198, 0xce79), box(462, 164, 472, 177, 0xce79);
++    for (u32 x = 19; x < 480; x += 132) box(x, 197, x + 40, 216, 0xce79);
 +}
 +u32 coloured;
 +u32 red() { return 0xff0000ffu; }
@@ -1827,6 +1951,10 @@ index 0000000..1d73dce
 +    case 0x8d5aadac: return reinterpret_cast<Address>(&stock_bar);
 +    case 0x8d5aadd4: return reinterpret_cast<Address>(&stock_whole_bars);
 +    case 0x86bd0068: return reinterpret_cast<Address>(&sequencer[1]);
++    case 0x84039230: return reinterpret_cast<Address>(&pages[0]);
++    case 0x84039234: return reinterpret_cast<Address>(&pages[1]);
++    case 0x860c9b39: return reinterpret_cast<Address>(playing);
++    case 0x8d57f170: return reinterpret_cast<Address>(&stock_timer);
 +    case 0x860c9b44: return reinterpret_cast<Address>(&song_place);
 +    case 0x86c05cd8: return reinterpret_cast<Address>(&buffer_word);
 +    case 0x8c09358c: return reinterpret_cast<Address>(&stock_turn);
@@ -1947,32 +2075,59 @@ index 0000000..1d73dce
 +        const u32 was = project_words[0];
 +        sequencer[1] = 7680, song_place = 1, set = 0;
 +        host_project = p;
-+        const auto inked = [](const unsigned short* before) {  // the column of the text, 8 for none, 9 outside its cell
-+            u32 column = 8, n = 0;
-+            for (u32 x = 0; x < 480; ++x) for (u32 y = 0; y < 220; ++y) if (pixel(x, y) != before[(479 - x) * 256 + y]) {
-+                if ((column != 8 && x / 60 != column) || x % 60 < 5 || x % 60 >= 55 || y < 164 || y >= 181) return 9u;
-+                column = x / 60, ++n;
-+            }
-+            return n && n < 30 ? 9u : column;
-+        };
 +        static unsigned short before[480 * 256];
-+        const auto bar = [&] { for (u32 i = 0; i < 480 * 256; ++i) before[i] = pixels[i]; draw_bar(); return inked(before); };
-+        const auto box = [](u32 x0, u32 y0, u32 x1, u32 y1, unsigned short v) { for (u32 x = x0; x < x1; ++x) for (u32 y = y0; y < y1; ++y) pixel(x, y) = v; };
-+        // The arranger as the device shows it: black, the columns' lines, the patterns' row, the scene's
-+        // box, a number at the right and the menu along the bottom.
-+        const auto stock_arranger = [&] {
-+            clear(0);
-+            for (u32 x = 60; x < 480; x += 60) box(x - 1, 0, x + 1, 191, 0x6b6d);
-+            box(0, 95, 480, 125, 0xce79), box(213, 148, 263, 198, 0xce79), box(462, 164, 472, 177, 0xce79);
-+            for (u32 x = 19; x < 480; x += 132) box(x, 197, x + 40, 216, 0xce79);
++        struct Drawn { u32 n, left, right, top, bottom; };
++        // A few frames of `screen`, as stock draws each anew; what the last one's bar text changed.
++        const auto frames = [&](u32 count, void (*screen)()) {
++            for (u32 f = 0; f < count; ++f) {
++                screen();
++                for (u32 i = 0; i < 480 * 256; ++i) before[i] = pixels[i];
++                sdk_screens_drawn(0, 0);
++            }
++            Drawn d = {0, 480, 0, 220, 0};
++            for (u32 x = 0; x < 480; ++x) for (u32 y = 0; y < 220; ++y) if (pixel(x, y) != before[(479 - x) * 256 + y])
++                ++d.n, d.left = x < d.left ? x : d.left, d.right = x > d.right ? x : d.right, d.top = y < d.top ? y : d.top, d.bottom = y > d.bottom ? y : d.bottom;
++            return d;
 +        };
-+        for (u8 a = 0; a < 4; ++a) { arranger = a; stock_arranger(); CHECK(bar() == (a >= 2 ? 0u : 8u)); }
-+        // The longest a song gets still fits, and a track with patterns below its first keeps them clean.
-+        song_place = 95; stock_arranger(); CHECK(bar() == 0); song_place = 1;
-+        stock_arranger(); box(0, 125, 59, 185, 0x4a49); CHECK(bar() == 0);
-+        stock_arranger(); box(20, 170, 40, 172, 0xffff); CHECK(bar() == 1);
-+        stock_arranger(); for (u32 t = 0; t < 8; ++t) box(t * 60 + 20, 170, t * 60 + 40, 172, 0xffff);
-+        CHECK(bar() == 8);
++        const auto within = [](const Drawn& d, u32 left, u32 right, u32 top, u32 bottom) {
++            return d.n > 60 && d.left >= left && d.right < right && d.top >= top && d.bottom < bottom;
++        };
++        for (u8 a = 0; a < 4; ++a) { arranger = a; CHECK((frames(kSettled + 1, stock_arranger).n > 60) == (a >= 2)); }
++        CHECK(timers == 4 * (kSettled + 1));
++        CHECK(within(frames(1, stock_arranger), 1, 59, 161, 183));
++        // Stopped, stock's count runs on: the bar stays where playing starts. Either flag is playing.
++        {
++            static unsigned short still[480 * 256];
++            playing[0] = 0; sequencer[1] = 0; frames(1, stock_arranger);
++            for (u32 i = 0; i < 480 * 256; ++i) still[i] = pixels[i];
++            const auto same = [&] { u32 n = 0; for (u32 i = 0; i < 480 * 256; ++i) n += still[i] != pixels[i]; return !n; };
++            sequencer[1] = 7680 + 5; frames(1, stock_arranger); CHECK(same());
++            playing[1] = 1; frames(1, stock_arranger); CHECK(!same());
++            playing[0] = 1, playing[1] = 0; frames(1, stock_arranger); CHECK(!same());
++        }
++        // The longest song's text still fits a column, without the ring.
++        *reinterpret_cast<u32*>(song + 96) = 96;
++        CHECK(within(frames(kSpanFrames + 1, stock_arranger), 1, 59, 161, 183));
++        *reinterpret_cast<u32*>(song + 96) = 4;
++        frames(kSpanFrames, stock_arranger);
++        // Patterns in the first column: gone at once, then in the next free one, and it stays there.
++        void (*const covered_first)() = [] { stock_arranger(); box(20, 170, 40, 172, 0xffff); };
++        CHECK(!frames(1, covered_first).n && within(frames(5 * kSettled + 2, covered_first), 61, 119, 161, 183));
++        CHECK(within(frames(1, stock_arranger), 61, 119, 161, 183));
++        // Any other screen: the lower left corner, light ground or dark; back at once on return.
++        pages[0] = 13;
++        CHECK(within(frames(kSettled + 1, [] { clear(0); }), 3, 70, 199, 216));
++        CHECK(within(frames(1, [] { clear(0xce79); }), 3, 70, 199, 216));
++        pages[0] = 47; CHECK(within(frames(1, stock_arranger), 61, 119, 161, 183));
++        pages[0] = 13; CHECK(within(frames(1, [] { clear(0); }), 3, 70, 199, 216));
++        // A box over the page hides it and does not move it; a full screen never gets it.
++        pages[1] = 20;
++        void (*const popup)() = [] { clear(0); box(0, 150, 480, 220, 0xffff); box(30, 205, 60, 210, 0); };
++        CHECK(!frames(9 * kSettled, popup).n);
++        pages[1] = 81; CHECK(within(frames(1, [] { clear(0); }), 3, 70, 199, 216));
++        pages[0] = 14; CHECK(!frames(9 * kSettled, [] { for (u32 i = 0; i < 480 * 256; ++i) pixels[i] = static_cast<unsigned short>(i * 7); }).n);
++        pages[0] = 81; CHECK(!frames(kSettled + 1, [] { clear(0); }).n);
++        pages[0] = 47;
 +        host_project = nullptr, project_words[0] = was, set = 1, arranger = 1;
 +    }
 +    std::puts(failures ? "FAILED" : "PASS");

@@ -1,4 +1,4 @@
-// Draws the three icon sets, and a mixer-like row of each, with the firmware's own code:
+// Draws the three icon sets, a mixer-like row and the bar text, with the firmware's own code:
 // c++ -std=c++11 -I<patched open-xy>/sdk/platform/opxy-1.2.1 tools/preview.cpp -o preview && ./preview images
 #include "mixer_icons.hpp"
 #include <cstdio>
@@ -45,4 +45,9 @@ int main(int, char** argv) {
         draw(mixer, 30 + t * 60, 4, presets[t], 1, text_type, t == 1 ? red : t < 2 ? light : dark);
     }
     mixer.save(folder + "/mixer.ppm");
+    Canvas bar(120, 24);
+    ring(bar, 8, 4, 17, red);
+    write(bar, 14, 8, "3", 1, red);
+    write(bar, 28, 8, "23 / 64", 7, light);
+    bar.save(folder + "/bar.ppm");
 }
