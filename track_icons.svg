@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="480px" height="220px" viewBox="0 0 480 220">
+<rect id="bg" width="480" height="220"/>
+<g id="config">
+	<path fill="#4B4B4B" d="M115,8h170v22h-170z"/>
+	<text transform="matrix(1 0 0 1 120 25)" fill="#CDCDCD" font-family="'UniversNextPro-Light'" font-size="20px">track icons</text>
+	<text transform="matrix(1 0 0 1 120 52)" fill="#AFAFAF" font-family="'UniversNextPro-Light'" font-size="10px">3: row   4: value</text>
+	<text transform="matrix(1 0 0 1 120 64)" fill="#AFAFAF" font-family="'UniversNextPro-Light'" font-size="10px">mixer M1, arranger: shift + 4 changes a track&apos;s icon</text>
+</g>
+<g id="choices">
+	<text id="choice_label_1" transform="matrix(1 0 0 1 120 98)" fill="#CDCDCD" font-family="'UniversNextPro-Light'" font-size="16px">icons</text>
+	<text id="choice_value_1" transform="matrix(1 0 0 1 231 98)" fill="#CDCDCD" font-family="'UniversNextPro-Light'" font-size="16px">1 objects</text>
+	<text id="choice_label_2" transform="matrix(1 0 0 1 120 98)" fill="#CDCDCD" font-family="'UniversNextPro-Light'" font-size="16px">text</text>
+	<text id="choice_value_2" transform="matrix(1 0 0 1 231 98)" fill="#CDCDCD" font-family="'UniversNextPro-Light'" font-size="16px">type</text>
+	<text id="choice_label_3" transform="matrix(1 0 0 1 120 98)" fill="#CDCDCD" font-family="'UniversNextPro-Light'" font-size="16px">arranger</text>
+	<text id="choice_value_3" transform="matrix(1 0 0 1 231 98)" fill="#CDCDCD" font-family="'UniversNextPro-Light'" font-size="16px">icons, bar</text>
+</g>
+<path id="choice_cursor" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-miterlimit="10" d="M224.5,101.5V83.5h240v18H224.5z"/>
+</svg>

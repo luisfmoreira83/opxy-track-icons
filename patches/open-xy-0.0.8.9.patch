@@ -1,0 +1,2236 @@
+diff --git a/builder/core.mjs b/builder/core.mjs
+index c5fe99b..be09f53 100644
+--- a/builder/core.mjs
++++ b/builder/core.mjs
+@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
+ // The init preset's authored settings, shared with tooling.adapters.default_preset
+ // (write_builder inlines this same file's content for the offline export).
+ import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
+-export const PROFILE_SHA256 = '753ee24b9d492ec3a70d3712d5f0f773e0a74e39f7dc88cb695018539d48126e';
++export const PROFILE_SHA256 = '6708a71717e4e0e57ea68d9829da4d9c368377487da023c72f5e55f90f7c5965';
+ export function requireThat(ok, message) { if (!ok) throw new Error(message); }
+ const check = requireThat;
+ const utf8 = new TextEncoder();
+@@ -879,6 +879,13 @@ export async function openKit(kit) {
+       const data=decode64(f.artwork);
+       check(data.length>0 && data.length<=65536 && await sha256(data)===f.sha256, 'Master filter artwork differs');
+     }
++    if (e.page !== undefined) {
++      // A settings page's artwork (docs/prefs-pages.md).
++      check(e.page && Object.keys(e.page).sort().join() === 'artwork,asset,sha256' &&
++        /^[a-z][a-z0-9_]*\.svg$/.test(e.page.asset) && typeof e.page.artwork === 'string', 'Invalid page asset');
++      const data = decode64(e.page.artwork);
++      check(data.length > 0 && data.length <= 65536 && await sha256(data) === e.page.sha256, 'Page artwork differs');
++    }
+     // Sample Studio (tooling.extensions): linked code and its page artwork; an extension is not
+     // both it and a master processor.
+     if (e.sample_studio !== undefined) {
+@@ -906,7 +913,7 @@ export async function openKit(kit) {
+     const inputVariant = o.requiresService ?? o.unlessService;
+     if (inputVariant !== undefined) {
+       const featureObject = o.extension ? 'extension_' + o.extension :
+-        /^(startup|screen_order|extension_runtime|extension_collection|extension_stock)$/.test(o.name.split('/').at(-1).slice(0, -2))
++        /^(startup|screen_order|extension_runtime|extension_collection|extension_stock|extension_page|extension_mixer)$/.test(o.name.split('/').at(-1).slice(0, -2))
+           ? o.name.split('/').at(-1).slice(0, -2) : null;
+       const validName = o.requiresService
+         ? /^sdk\/aux_(tracks|hooks)\.o$/.test(o.name) || (featureObject && o.name === 'sdk/' + featureObject + '.o')
+@@ -914,7 +921,7 @@ export async function openKit(kit) {
+       const absentMonitor = o.name === 'sdk/input_monitor_absent.o' &&
+         o.service === 'motion_runtime' && o.unlessService === 'input_monitor';
+       check(o.owner === null && (((inputVariant === 'input_overlay' ||
+-        (inputVariant === 'motion_runtime' && ['extension_runtime','extension_collection','extension_stock'].includes(featureObject))) &&
++        (inputVariant === 'motion_runtime' && ['extension_runtime','extension_collection','extension_stock','extension_page','extension_mixer'].includes(featureObject))) &&
+         validName) || absentMonitor) &&
+         !(o.requiresService !== undefined && o.unlessService !== undefined), 'Invalid input overlay variant');
+     }
+@@ -2458,6 +2465,14 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
+     files['content/display/'+filter.asset]=data;
+     owners['content/display/'+filter.asset]='Extension '+id;
+   }
++  for (const id of extensionSelection(kit, extensionIds)) {
++    const page = kit.extensions.find(e => e.id === id).page;
++    if (!page) continue;
++    const data = decode64(page.artwork);
++    check(data.length <= 65536 && await sha256(data) === page.sha256, 'Page artwork differs');
++    check(files['content/display/' + page.asset] === undefined, 'Display asset collision: ' + page.asset);
++    files['content/display/' + page.asset] = data;
++  }
+   for (const machine of machines)
+     for (const [path, preset] of Object.entries(presetFiles(machine))) {
+       files[path] = utf8.encode(JSON.stringify(preset, null, 2) + '\n');
+diff --git a/docs/abi-1.2.1.md b/docs/abi-1.2.1.md
+index 23b1a24..8bd2d56 100644
+--- a/docs/abi-1.2.1.md
++++ b/docs/abi-1.2.1.md
+@@ -3437,6 +3437,30 @@ decodes them with constant tables (no division) and passes the machine sixteen
+ words. In a profiling build's control sweep the eight controls come from the
+ sweep and the row still from the track.
+ 
++## Track icons
++
++With an extension's `mixer_titles` colour and its page's `icon_set`, `extension_mixer.cpp` draws
++icons under the numbers 1-8 of the mixer, and of the arranger (`pattern.svg`, screen 47, whose
++titles are at +0x638 and +0x658) when `icon_arranger` has bit 0. With bit 1 the arranger also
++shows the bar playing of the song's, or of the scene's, in a column stock leaves empty (`song_position.hpp`): the sequencer `86bd0064` (+4 ticks in
++the scene), the song's playing place `860c9b44` (controller +0x3068; +0x3064 is the next), bar ticks
++`8d5aadac`, and each scene's length as stock's `11a0a740` measures it. An encoder turn with Shift reaches
++a controller as positions 4..7, which the mixer's and the arranger's stock handlers both fold
++into 0..3; position 7 is taken before that, on the mixer's M1 page and in the arranger, for the
++selected instrument track's icon.
++
++| Site | Purpose | Original bytes |
++| --- | --- | --- |
++| `8d546372` | Mixer frame: titles, stock's draw, icons | `29e178000760085b` |
++| `8d545b7e`, `8d545c10` | Mixer frame: a send bar's height, below the icons | `00de0204c01a0000` |
++| `8d5462a8` | Mixer frame: a volume bar's drop, below the icons | `00de0204c01a0000` |
++| `8c093898` | Mixer encoder handler call (after the dispatcher's entry) | `ffe37afe01e80000` |
++| `8c095ab8` | Arranger encoder method entry | `810c186001541802` |
++| `8d55d69c` | Arranger frame's last draw call | `fee3c013` |
++
++The choices are kept beside the project ([`open-xy.icons`](projects.md#open-xyicons)). They
++belong to the project at `840a0524` as of the generation at `840a0538`.
++
+ ## Master-processor capability
+ 
+ The conditional `master_filter` service redirects these stock 1.2.1 sites (the
+diff --git a/docs/prefs-pages.md b/docs/prefs-pages.md
+new file mode 100644
+index 0000000..b50aa7f
+--- /dev/null
++++ b/docs/prefs-pages.md
+@@ -0,0 +1,82 @@
++# Settings pages (OP-XY 1.2.1): research notes
++
++How an extension adds its own page to stock's settings (COM) menu, below
++`legal`. `extension_page.cpp` implements
++it; the "Plan" section below is what it does, apart from saving edits, which
++uses `8c088c98` (set) and `8c088d50` (save). Addresses are stock 1.2.1.
++
++## The menu
++
++- `prefs.svg` (content/display) draws the left list: text nodes `page1`…`page9`
++  and a `cursor`. Stock binds all nine (`8d54e450`, `page%i`), but only eight
++  pages exist: system, midi, clock, pitchbend, battery, usb, monitor, legal. A
++  ninth page fits without changing the artwork.
++- Each page is a pair, kept at the same index in two vectors:
++  - a **controller** in `main/ctls/prefs/prefs_ctl.cpp`, in the vector at
++    `0801f0f0` (begin/end/capacity at +4/+8/+0xc);
++  - a **screen** in `gui/screens/prefs/prefs_screen.cpp`, in the subscreens
++    vector at `84eb62b4`.
++- `8c09b370(prefs_ctl, page_ctl)` registers one page: it calls
++  `page_ctl->vtable[+0x18]` for the screen, pushes the screen with
++  `8d54e580(screen)` (asserts non-null), pushes the controller, then calls
++  `page_ctl->vtable[+0x10]`.
++- `8c088240` builds the menu once: `new` prefs_ctl (0x24 bytes, ctor
++  `8c09ae60`), registers the pages of `8c098ccc`'s list in a loop, then six more
++  by direct calls. The last is the call at `8c088374` (`ffe3fe19`), with R0 the
++  prefs controller: a hook there can register a ninth page after it.
++- Three pages are 4-byte objects holding only a vtable, from the table at
++  `8400a3b8`: `0803fe5c`, `0803ff64` and `0803ff00` (legal). The USB page is a
++  0x10-byte controller (ctor `8c09c912`, vtable `8400c414`).
++
++## A page controller's vtable
++
++| Offset | Called as | Stock default | Notes |
++|---|---|---|---|
++| +0x00 | `bool key(this, const event*)` | `8c0868b8` returns 0 | `event[0]` is the key; USB clears its grid on key 9 and returns 1 |
++| +0x04 | `turn(this, encoder, const event*)` | `8c0868a0`-like no-op | `event+4` is the step (legal scrolls by step × 5) |
++| +0x08 | `press(this, encoder)` | `8c0868a0` no-op | USB: encoder 1 toggles the cell under the cursor |
++| +0x0c | ? | `8c086894` no-op | |
++| +0x10 | `enter(this)` | | USB resets its cursor (+4, +8, +0xc) and refreshes |
++| +0x14 | ? | `8c08687c` no-op | |
++| +0x18 | `screen* screen(this)` | | legal creates its 0x1c-byte screen once (ctor `8d54c374`) and caches it |
++
++## A page screen's vtable
++
++| Offset | Called as | Notes |
++|---|---|---|
++| +0x00 | `const char* name(this)` | the label in the left list (legal: `8d54c360` returns "legal") |
++| +0x04 | `const char* action(this)` | `8c0867e4` returns 0; the menu compares names with "usb" for its "clear" label |
++| +0x08 | `render(this, context)` | called after the menu draws `prefs.svg` (`8d54e928`) |
++
++Legal's screen: `[0]` vtable `84057d20`, `[4]` a 0x80-byte object (ctor
++`8d56a790`), `[8]`/`[0xc]` nodes "scroll" and "bar" found with `8d520308`. Its
++artwork is a standalone document: `new` 0x18 bytes, `8d520844(doc, 0,
++"legal.svg")`, cached in `84eb5fac`, loaded with `8d520ce0`; render ends with
++`8d51fe1c(doc, 0)`. The SDK's `screen.hpp` and the master-processor panel
++already wrap these calls (`base_construct`, `draw`, `set_matrix`, `find`).
++
++## The USB matrix
++
++- Code in `main/ctls/prefs/usb_audio_pref.cpp`, around `8c09c478`–`8c09d900`.
++- Presets are stock settings `usb_route_user1`…`user4` and `usb_route_custom`
++  (key table `8400c4f8`), stored as JSON: `version`, `rows`, `rows_hi` (8
++  entries each) and `knobs`.
++- `8d4dc064(channel, source, on)` sets a cell (8 channels × 17 sources);
++  `8d4dc3a8` commits.
++- `usb_audio.svg` draws only the grid lines, the cursors (`source_cursor`,
++  `channel_cursor`, `stereo_channel_cursor`), the headers and the sources
++  `source1`…`source16`. Filled cells are drawn by code.
++
++## Plan for an extension page
++
++1. A hook at `8c088374` calls stock's register, then registers the SDK's page
++   controller.
++2. The SDK page: a controller (vtable above) and a screen whose render draws the
++   extension's artwork as a standalone document, moving a cursor node and
++   showing or hiding one node per cell with `set_matrix`.
++3. Artwork reaches `content/display/` like a master processor's: `extension.json`
++   declares it, the kit carries it, and the builder writes it.
++4. Persistence: one stock setting per row, `8c089110(setting, key, default,
++   min, max)`, loaded with `8c088da0` and read with `8c088caa`. The MIDI
++   feedback PR (#469) documents these. Saving an edited value still needs to be
++   found.
+diff --git a/docs/projects.md b/docs/projects.md
+index 247d8ad..2e16b46 100644
+--- a/docs/projects.md
++++ b/docs/projects.md
+@@ -163,6 +163,13 @@ stock role again and gets those controls back. Early test builds of aux tracks w
+ track instead (`"machine"` and `"controls"`); the reader skips it, so such a
+ project opens with CV on track 12, playing the machine's values as its controls.
+ 
++## `open-xy.icons`
++
++Version 1. `tracks` holds the icon the user gave an instrument track, by track number (`"1"` to
++`"8"`): `drums`, `kick`, `snare`, `hat`, `perc`, `bass`, `lead`, `pad`, `keys`, `arp`, `voice`,
++`fx`, `synth`, or `none` for no icon. A track that is not listed, or whose icon the firmware does not
++know, shows the one its preset's name tells. The section is written only when a track is listed.
++
+ ## `open-xy.locks`
+ 
+ Version 1. `pool` holds the values of the project's
+diff --git a/profiles/opxy-1.2.1.json b/profiles/opxy-1.2.1.json
+index 52af9e8..ccd2e8f 100644
+--- a/profiles/opxy-1.2.1.json
++++ b/profiles/opxy-1.2.1.json
+@@ -2362,6 +2362,118 @@
+         "selected_note_off"
+       ]
+     },
++    {
++      "kind": "hook",
++      "name": "Settings menu build: an extension's page at the ninth row",
++      "address": "0x8c088240",
++      "file_offset": "0xbf47c",
++      "length": 8,
++      "before": "00e80400ec05a66f",
++      "symbol": "sdk_prefs_build",
++      "call": false,
++      "service": "extensions",
++      "events": [
++        "page"
++      ]
++    },
++    {
++      "kind": "hook",
++      "name": "Mixer FX I bar: its scale ends below the track icons while they show",
++      "address": "0x8d545b7e",
++      "file_offset": "0x17cdda",
++      "length": 8,
++      "before": "00de0204c01a0000",
++      "symbol": "sdk_mixer_send_height",
++      "call": true,
++      "service": "extensions",
++      "events": [
++        "mixer_titles"
++      ]
++    },
++    {
++      "kind": "hook",
++      "name": "Mixer FX II bar: its scale ends below the track icons while they show",
++      "address": "0x8d545c10",
++      "file_offset": "0x17ce6c",
++      "length": 8,
++      "before": "00de0204c01a0000",
++      "symbol": "sdk_mixer_send_height",
++      "call": true,
++      "service": "extensions",
++      "events": [
++        "mixer_titles"
++      ]
++    },
++    {
++      "kind": "hook",
++      "name": "Mixer volume bar: its scale ends below the track icons while they show",
++      "address": "0x8d5462a8",
++      "file_offset": "0x17d504",
++      "length": 8,
++      "before": "00de0204c01a0000",
++      "symbol": "sdk_mixer_volume_drop",
++      "call": true,
++      "service": "extensions",
++      "events": [
++        "mixer_titles"
++      ]
++    },
++    {
++      "kind": "hook",
++      "name": "Mixer frame: every track title shown, the selected one coloured",
++      "address": "0x8d546372",
++      "file_offset": "0x17d5ce",
++      "length": 8,
++      "before": "29e178000760085b",
++      "symbol": "sdk_mixer_titles_entry",
++      "call": false,
++      "service": "extensions",
++      "events": [
++        "mixer_titles"
++      ]
++    },
++    {
++      "kind": "hook",
++      "name": "Mixer encoder turn: Shift and the fourth choose the track icon",
++      "address": "0x8c093898",
++      "file_offset": "0xcaad4",
++      "length": 8,
++      "before": "ffe37afe01e80000",
++      "symbol": "sdk_mixer_turn_entry",
++      "call": false,
++      "service": "extensions",
++      "events": [
++        "mixer_titles"
++      ]
++    },
++    {
++      "kind": "hook",
++      "name": "Arranger encoder turn: Shift and the fourth choose the track icon",
++      "address": "0x8c095ab8",
++      "file_offset": "0xcccf4",
++      "length": 8,
++      "before": "810c186001541802",
++      "symbol": "sdk_arranger_turn",
++      "call": false,
++      "service": "extensions",
++      "events": [
++        "mixer_titles"
++      ]
++    },
++    {
++      "kind": "hook",
++      "name": "Arranger frame's draw: every track title and icon",
++      "address": "0x8d55d69c",
++      "file_offset": "0x1948f8",
++      "length": 4,
++      "before": "fee3c013",
++      "symbol": "sdk_arranger_draw",
++      "call": true,
++      "service": "extensions",
++      "events": [
++        "mixer_titles"
++      ]
++    },
+     {
+       "kind": "hook",
+       "address": "0x8d59819c",
+diff --git a/profiles/toolchains.json b/profiles/toolchains.json
+index 6471d61..cb9e446 100644
+--- a/profiles/toolchains.json
++++ b/profiles/toolchains.json
+@@ -55,7 +55,8 @@
+         "libexec/gcc/bfin-elf/8.0.0/cc1plus": "3ec377baab54b880111b78be2da4e3ff7d4397eb5f1f54b1a3bedae1043f43c0",
+         "lib/gcc/bfin-elf/8.0.0/include/stddef.h": "1ec68deac2c5c0f846949de67d8266c02964132fa216165ea2ec4e70c8fcb930",
+         "lib/gcc/bfin-elf/8.0.0/include/stdint.h": "86a7914ab7d6a18465a6fb9a7b54f945cad604fdbf3ca0d10e4e0254e0037911",
+-        "lib/gcc/bfin-elf/8.0.0/include/stdint-gcc.h": "9f91de7f8568e02ddcf7b2eefca31ec0d5dda9f1842570d7500b8314fe19625c"
++        "lib/gcc/bfin-elf/8.0.0/include/stdint-gcc.h": "9f91de7f8568e02ddcf7b2eefca31ec0d5dda9f1842570d7500b8314fe19625c",
++        "lib/gcc/bfin-elf/8.0.0/libgcc.a": "e1cfd0b472d51feea70123c999473c28d41dd03a0f54359dea8a742e3fbe2a2b"
+       }
+     },
+     "linux-x86_64": {
+diff --git a/sdk/include/opxy/extension.hpp b/sdk/include/opxy/extension.hpp
+index 425fa1b..a673b8f 100644
+--- a/sdk/include/opxy/extension.hpp
++++ b/sdk/include/opxy/extension.hpp
+@@ -30,6 +30,41 @@ struct NoteOff { u32 track, pitch; };
+ // Releases carry velocity 0. This is not a sequencer or voice-start event.
+ struct InputActivity { u32 track, pitch, velocity; bool pressed; };
+ struct Tick { u32 delta_q8; bool discontinuity; };
++// A page of its own in stock's settings menu, after stock's eight: a grid of
++// `rows` by `columns` cells (at most 8 by 8; none for a page of choices alone) the encoders move through and
++// toggle. `cells[r]` holds row r, bit c set for column c. Like stock's USB
++// routing, the page keeps four presets (user1..user4) and a mode, off or the
++// preset in use, and stock saves them: the page writes the preset in use to
++// `cells` and the mode to `on`. The extension's `cells` at boot are every
++// preset's default. `label` names the page
++// in the menu (at most 8 characters); its artwork is `asset` in content/display
++// (see docs/prefs-pages.md).
++// Below the grid, the page lists choices the fourth encoder steps through, as
++// stock's settings rows: a label, its values' names and the value chosen, which
++// the page edits in place and stock saves (not per preset).
++struct Choice {
++    const char* label;
++    const char* const* values;
++    u32 count;
++    u8* value;
++};
++struct Page {
++    const char* label;
++    const char* asset;
++    u32 rows, columns;
++    u8* cells;
++    bool* on;
++    const Choice* choices;  // at most 13
++    u32 choice_count;
++    // Icons under the numbers 1-8 of stock's mixer, told by each track's preset name, while
++    // mixer_titles gives a colour: the set (0 off, 1-3) and the label under them (0 none,
++    // 1 the kind of sound, 2 the preset's name). Null for none.
++    const u8* icon_set;
++    const u8* icon_text;
++    // Stock's arranger shows, with 1, every track's number and icon too; with 2, the bar playing of
++    // the song's (or without one, the scene's) in small text; with 3, both.
++    const u8* icon_arranger;
++};
+ using Time = __UINT64_TYPE__;
+ // Key numbers as stock reports them in queued controls.
+ namespace keys {
+@@ -87,6 +122,15 @@ using OnInputActivity = void (*)();
+ using OnInputActivityDetails = void (*)(const InputActivity&);
+ using OnQueuedControl = void (*)(const Context&, const Control&, const Actions&);
+ using OnUsbHostReady = usb::OnUsbHostReady;
++// The extension's settings page, or null. Asked once, when stock builds the menu.
++using OnPage = const Page* (*)();
++// A colour for the selected track's title in stock's mixer, packed as
++// draw::color (red | green << 8 | blue << 16 | alpha << 24), or 0. With a
++// colour, the mixer keeps every track's title shown (numbers 1-8, or the
++// auxiliary tracks' icons), the selected one(s) in the colour and the others
++// in stock's; with 0 it shows only the selected title, as stock does. Asked on every
++// mixer frame.
++using OnMixerTitles = u32 (*)();
+ 
+ // One callback per event, named for what it delivers. Each event lists its
+ // firmware sites in the profile ("events"); docs/extensions.md says how to
+@@ -122,42 +166,49 @@ struct Hooks {
+     // Unlike the others this event is not on the controller path, and its
+     // drivers' probe and remove run on the host stack's task.
+     OnUsbHostReady usb_host_ready;
++    // A settings page: the first extension that has one gets the menu's ninth row.
++    OnPage page;
++    // Stock's mixer titles: the first extension that has a colour sets them.
++    OnMixerTitles mixer_titles;
+ 
+     constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) {}
+     // Every callback in order; prefer the with_ builders below.
+-    constexpr Hooks(OnContext a, OnRecordableNoteOn b, OnSelectedNoteOff c, OnRecordingTick d,
+-                    OnInputActivity e, OnQueuedControl f, OnUsbHostReady g,
+-                    OnInputActivityDetails h = nullptr)
+-        : context(a), recordable_note_on(b), selected_note_off(c), recording_tick(d),
+-          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g) {}
++    constexpr Hooks(OnContext a, OnRecordableNoteOn b, OnSelectedNoteOff c, OnRecordingTick d, OnInputActivity e, OnQueuedControl f, OnUsbHostReady g, OnInputActivityDetails h = nullptr, OnPage j = nullptr, OnMixerTitles k = nullptr)
++        : context(a), recordable_note_on(b), selected_note_off(c), recording_tick(d), input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g), page(j), mixer_titles(k) {}
+ 
+     constexpr Hooks with_context(OnContext f) const {
+-        return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details);
++        return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, page, mixer_titles);
+     }
+     constexpr Hooks with_recordable_note_on(OnRecordableNoteOn f) const {
+-        return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details);
++        return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, page, mixer_titles);
+     }
+     constexpr Hooks with_selected_note_off(OnSelectedNoteOff f) const {
+-        return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details);
++        return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, page, mixer_titles);
+     }
+     constexpr Hooks with_recording_tick(OnRecordingTick f) const {
+-        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity, queued_control, usb_host_ready, input_activity_details);
++        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity, queued_control, usb_host_ready, input_activity_details, page, mixer_titles);
+     }
+     constexpr Hooks with_input_activity(OnInputActivity f) const {
+-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f, queued_control, usb_host_ready, input_activity_details);
++        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f, queued_control, usb_host_ready, input_activity_details, page, mixer_titles);
+     }
+     constexpr Hooks with_input_activity(OnInputActivityDetails f) const {
+-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, f);
++        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, f, page, mixer_titles);
+     }
+     // Preserve clearing this event without choosing a callback signature.
+     constexpr Hooks with_input_activity(decltype(nullptr)) const {
+-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr, queued_control, usb_host_ready, nullptr);
++        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr, queued_control, usb_host_ready, nullptr, page, mixer_titles);
+     }
+     constexpr Hooks with_queued_control(OnQueuedControl f) const {
+-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f, usb_host_ready, input_activity_details);
++        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f, usb_host_ready, input_activity_details, page, mixer_titles);
+     }
+     constexpr Hooks with_usb_host_ready(OnUsbHostReady f) const {
+-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, f, input_activity_details);
++        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, f, input_activity_details, page, mixer_titles);
++    }
++    constexpr Hooks with_page(OnPage f) const {
++        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, f, mixer_titles);
++    }
++    constexpr Hooks with_mixer_titles(OnMixerTitles f) const {
++        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, page, f);
+     }
+ };
+ 
+diff --git a/sdk/platform/extension_runtime.hpp b/sdk/platform/extension_runtime.hpp
+index 4e109b3..f249a24 100644
+--- a/sdk/platform/extension_runtime.hpp
++++ b/sdk/platform/extension_runtime.hpp
+@@ -73,6 +73,9 @@ void extensions_usb_host_ready(const usb::Registry& registry);
+ // The 1.2.1 adapter's USB host glue (opxy-1.2.1/usb_host.cpp): the stack's startup hook
+ // calls usb_host_start each time the host starts.
+ void usb_host_start();
++// The settings page's saved presets, mode and choices, loaded once on the controller path.
++void extension_page_restore();
++void track_icons_start();  // extension_mixer.cpp
+ 
+ // An instrument track's pattern, as notes are written to it.
+ struct TrackPattern { u32 pattern, length, scale; bool editable; };
+diff --git a/sdk/platform/opxy-1.2.1/extension_hooks.s b/sdk/platform/opxy-1.2.1/extension_hooks.s
+new file mode 100644
+index 0000000..c8ddad4
+--- /dev/null
++++ b/sdk/platform/opxy-1.2.1/extension_hooks.s
+@@ -0,0 +1,63 @@
++/* The settings menu's build (8c088240): an entry trampoline replays the eight
++ * bytes redirected in stock 1.2.1 and resumes stock, which returns to the C++
++ * caller (extension_page.cpp) with the menu's controller in R0. P0 is
++ * caller-saved and is not live at this entry.
++ */
++.section .text
++.align 2
++.global sdk_prefs_stock_build
++.type sdk_prefs_stock_build, STT_FUNC
++sdk_prefs_stock_build:
++    LINK 16;
++    [--SP] = (R7:5, P5:4);
++    SP += -12;
++    P0.H = 0x8c08; P0.L = 0x8248;
++    JUMP (P0);
++.size sdk_prefs_stock_build, .-sdk_prefs_stock_build
++
++/* The mixer frame's title loop (8d546372..8d5463d8, stock 1.2.1): the profile
++ * jumps here with P0 the mixer screen, which stock has just loaded from
++ * [SP + 0x30]. [FP - 0x2c] is stock's flag that hides the titles while the
++ * effect icons show. sdk_mixer_titles (extension_mixer.cpp) sets the titles;
++ * it also draws the mixer (stock's call at 8d5463dc) and the icons over it; stock
++ * resumes at its return, which reads only SP and FP.
++ */
++.global sdk_mixer_titles_entry
++.type sdk_mixer_titles_entry, STT_FUNC
++sdk_mixer_titles_entry:
++    R0 = P0;
++    R1 = [FP - 44];
++    SP += -12;
++    CALL sdk_mixer_titles;
++    SP += 12;
++    P0.H = 0x8d54; P0.L = 0x63e0;
++    JUMP (P0);
++.size sdk_mixer_titles_entry, .-sdk_mixer_titles_entry
++
++/* The arranger's encoder method (8c095ab8): the entry trampoline replays the eight
++ * bytes redirected in stock 1.2.1. Stock reads the sign of position & 3 (AZ) after
++ * them, which loading P0 leaves alone; P0 is not live there.
++ */
++.global sdk_arranger_stock_turn
++.type sdk_arranger_stock_turn, STT_FUNC
++sdk_arranger_stock_turn:
++    P0.H = 0x8c09; P0.L = 0x5ac0;
++    CC = R1 < 0;
++    R0 = 3;
++    R0 = R1 & R0;
++    CC = !CC;
++    JUMP (P0);
++.size sdk_arranger_stock_turn, .-sdk_arranger_stock_turn
++
++/* The mixer's encoder dispatcher (8c093888) at its last step, in range: the profile jumps
++ * here in place of stock's call of 8c09358c and the UNLINK after it (eight bytes, as the larger
++ * module is out of a four-byte call's reach). The arguments are still in R0-R2 and the
++ * dispatcher's own LINK 12 holds their outgoing slots.
++ */
++.global sdk_mixer_turn_entry
++.type sdk_mixer_turn_entry, STT_FUNC
++sdk_mixer_turn_entry:
++    CALL sdk_mixer_turn;
++    UNLINK;
++    RTS;
++.size sdk_mixer_turn_entry, .-sdk_mixer_turn_entry
+diff --git a/sdk/platform/opxy-1.2.1/extension_mixer.cpp b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
+new file mode 100644
+index 0000000..849a420
+--- /dev/null
++++ b/sdk/platform/opxy-1.2.1/extension_mixer.cpp
+@@ -0,0 +1,343 @@
++// Stock's mixer titles (OS 1.2.1, mixer.svg). The mixer screen keeps each
++// track's title node, the numbers 1-8 of `titles_a` at +0x78 and the auxiliary
++// tracks' icons of `titles_b` at +0x98, and every frame (8d545ce8) shows only
++// the selected track's, or the held tracks' (byte 8400b60a), by the visibility
++// byte +0x5c. The profile jumps over that loop (8d546372..8d5463d8) to here.
++//
++// With an extension's mixer_titles colour, the half on screen (1-8, or the aux
++// tracks) keeps all eight titles: the selected ones take the colour, the others
++// keep stock's (light on the dark columns 1-2, dark on the lighter ones, as the
++// mixer's stepped background needs). A number is a text leaf, which holds its
++// colour word at +0x68 and draws with it every frame. An icon is a group of path
++// leaves; a path selects its fill by a 1-based index into the document's 4-byte
++// fill records (+0x70), so one record is appended, in the vector's spare
++// capacity, for the colour.
++// Colour words are packed as draw::color: red | green << 8 | blue << 16 | alpha << 24.
++#include "opxy/extension.hpp"
++#include "../extension_runtime.hpp"
++#include "stock.hpp"
++#include "mixer_icons.hpp"
++#include "track_icons.hpp"
++#include "song_position.hpp"
++
++extern "C" {
++void sdk_mixer_titles(unsigned char* screen, unsigned int hidden) __asm__("sdk_mixer_titles");
++float sdk_mixer_send_height(float level, float height) __asm__("sdk_mixer_send_height");
++float sdk_mixer_volume_drop(float below, float height) __asm__("sdk_mixer_volume_drop");
++void sdk_mixer_turn(void* controller, opxy::u32 position, const opxy::i32* event) __asm__("sdk_mixer_turn");
++void sdk_arranger_draw(unsigned char* screen, opxy::u32 mode) __asm__("sdk_arranger_draw");
++void sdk_arranger_turn(void* controller, opxy::u32 position, const opxy::i32* event) __asm__("sdk_arranger_turn");
++void sdk_arranger_stock_turn(void* controller, opxy::u32 position, const opxy::i32* event) __asm__("sdk_arranger_stock_turn");
++}
++
++namespace opxy { namespace platform {
++const extensions::Page* extension_settings_page();  // extension_page.cpp
++namespace {
++typedef u32 __attribute__((may_alias)) aliased_word;
++typedef unsigned short __attribute__((may_alias)) half;
++
++const u32 kPathLeaf = 0x840c4d74;   // a stock SVG path leaf's vtable
++const u32 kTextLeaf = 0x840c5158;   // a stock SVG text leaf's vtable
++const u32 kTextColour = 0x68;       // a text leaf's colour word
++const u32 kGroupStroke = 0x8d5f082c;  // vtable[4] of a group or text: forwards to its children
++const u32 kTitles = 8, kVisible = 0x5c, kFill = 0x70, kMaxPaths = 196;
++const u32 kHeld = 0x8400b60a;       // tracks held down, a bit each, or 0
++const u32 kProject = 0x840a0524;    // the active project; +0x14 counts its replacements
++
++struct Vector { u32 begin, end, capacity; };
++// A coloured part of a title (0-15): a path and its fill record, or a text and its colour word.
++struct Path { unsigned char* node; u32 original; u8 title; bool text; };
++
++// A screen's titles, found once its artwork has loaded.
++struct Titles {
++    Path paths[kMaxPaths];
++    u32 count;
++    const void* svg;
++    const void* first;
++    u32 record_id, record_colour;  // the appended record for the selected colour
++};
++Titles mixer_titles, arranger_titles;
++
++u32 at(const void* p, u32 offset) { return *reinterpret_cast<const aliased_word*>(static_cast<const unsigned char*>(p) + offset); }
++
++// The path leaves under a title node, groups and texts walked a few levels deep.
++void collect(Titles& t, unsigned char* node, u8 title, u32 depth) {
++    if (!node || depth > 6 || t.count >= kMaxPaths) return;
++    const u32 vtable = at(node, 0);
++    if (vtable == kPathLeaf) {
++        t.paths[t.count++] = {node, *reinterpret_cast<half*>(node + kFill), title, false};
++        return;
++    }
++    if (vtable == kTextLeaf) {
++        t.paths[t.count++] = {node, at(node, kTextColour), title, true};
++        return;
++    }
++    if (vtable < 0x84000000u || vtable >= 0x84800000u || at(reinterpret_cast<void*>(vtable), 0x10) != kGroupStroke) return;
++    const u32 begin = at(node, 0x48), end = at(node, 0x4c);
++    if (!begin || (begin & 3) || end < begin || end - begin > 64 * 4) return;
++    for (u32 p = begin; p < end; p += 4) collect(t, reinterpret_cast<unsigned char*>(at(reinterpret_cast<void*>(p), 0)), title, depth + 1);
++}
++
++// A colour's fill record in the document appended once; 0 when there is no room.
++u32 colour_record(const unsigned char* svg, Titles& t, u32 colour) {
++    u32& colour_id = t.record_id;
++    Vector* fills = reinterpret_cast<Vector*>(const_cast<unsigned char*>(svg) + 100);
++    if (!fills->begin || (fills->begin & 3) || fills->end < fills->begin || fills->capacity < fills->end ||
++        (fills->end - fills->begin) % 4) return 0;
++    const u32 count = (fills->end - fills->begin) / 4;
++    if (colour_id && colour_id <= count && t.record_colour == colour &&
++        at(reinterpret_cast<void*>(fills->begin), (colour_id - 1) * 4) == colour)
++        return colour_id;
++    t.record_colour = colour;
++    if (fills->capacity - fills->end < 4 || count >= 0x7fff) return colour_id = 0;
++    *reinterpret_cast<aliased_word*>(fills->end) = colour;
++    fills->end += 4;
++    return colour_id = count + 1;
++}
++
++void select_fill(unsigned char* node, unsigned short id) {
++    half* fill = reinterpret_cast<half*>(node + kFill);
++    if (*fill == id) return;
++    *fill = id;
++    stock<void(void*)>(0x8d5fa9c4)(node);  // invalidate the path
++}
++
++// The first extension's colour, or 0.
++u32 mixer_colour() {
++    u32 count = 0;
++    const ExtensionEntry* list = extension_collection(count);
++    for (u32 i = 0; list && i < count && i < 16; ++i)
++        if (list[i].hooks && list[i].hooks->mixer_titles) {
++            const u32 c = list[i].hooks->mixer_titles();
++            if (c) return c;
++        }
++    return 0;
++}
++
++// Stock's drawing buffer, written as its line routine does (8d51f97e): 480 by 220
++// 16-bit pixels, stored by column from the right, 512 bytes a column.
++struct Screen {
++    u32 pixel(u32 x, u32 y) const {
++        return *reinterpret_cast<half*>(at(reinterpret_cast<void*>(0x86c05cd8), 0) + (479 - x) * 512 + y * 2);
++    }
++    bool black(u32 x, u32 y) const { return !pixel(x, y); }
++    void dot(u32 x, u32 y, u32 ink, u32 coverage) {
++        if (x >= 480 || y >= 220) return;
++        half* pixel = reinterpret_cast<half*>(at(reinterpret_cast<void*>(0x86c05cd8), 0) + (479 - x) * 512 + y * 2);
++        *pixel = mixer_icons::blend565(*pixel, ink, coverage);
++    }
++};
++const u32 kLight = 0xffcdcdcdu, kDark = 0xff000000u;  // stock's titles: tracks 1-2, then the others
++
++// Where a screen's icons go: the first's centre, the next's distance, the icons' top, and whether
++// the screen is black there (pattern.svg above y 95) rather than the mixer's strips of grey.
++struct Place { u32 centre, step, top; bool black; };
++const Place kMixerPlace = {30, 60, 24, false};
++const Place kArrangerPlace = {30, 60, 24, true};
++// Stock slides the scene's and the song's boxes (x 190-290) down over the arranger's titles 4 and 5: an
++// icon whose cell is not black at its sides, clear of icon and box text, gives way.
++bool covered(const Screen& screen, u32 centre, u32 top) {
++    for (u32 y = top; y < top + 28; y += 2)
++        if (!screen.black(centre - 26, y) || !screen.black(centre + 26, y)) return true;
++    return false;
++}
++
++// The selected colour on the mixer's lighter strips (tracks 4-8, #646464 up), where stock's red is
++// near the grey's own lightness: the same hue, darker.
++const u32 kLighterStrip = 3;
++u32 on_strip(u32 track, bool black, u32 colour) {
++    if (black || track < kLighterStrip) return colour;
++    u32 darker = colour & 0xff000000u;
++    for (u32 shift = 0; shift < 24; shift += 8) darker |= (((colour >> shift & 0xff) * 150) >> 8) << shift;
++    return darker;
++}
++
++// The settings page while its icons are on, or null; and whether the arranger shows them too.
++const extensions::Page* icons_page() {
++    const extensions::Page* page = extension_settings_page();
++    return page && page->icon_set && *page->icon_set && word(kProject) ? page : nullptr;
++}
++bool arranger_on() {
++    const extensions::Page* page = icons_page();
++    return page && page->icon_arranger && (*page->icon_arranger & 1);
++}
++
++// The arranger's bar text, "x / y", beside the scene's circle: in the first track's column that stock
++// leaves empty there, below the patterns' row and above the menu at the bottom (y 191 down). The
++// cell must be all one colour, so the text never covers a pattern, a box or a number.
++const u32 kBarTop = 167, kBarWidth = 50, kBarHeight = mixer_icons::text_height + 6;
++const u8 kBarColumns[] = {0, 1, 2, 6, 5};
++bool empty(const Screen& screen, u32 left, u32 top) {
++    const u32 ground = screen.pixel(left, top);
++    for (u32 x = 0; x < kBarWidth; x += 2)
++        for (u32 y = 0; y < kBarHeight; y += 2)
++            if (screen.pixel(left + x, top + y) != ground) return false;
++    return true;
++}
++void draw_bar() {
++    const extensions::Page* page = extension_settings_page();
++    if (!page || !page->icon_arranger || !(*page->icon_arranger & 2) || !word(kProject) || !word(0x86c05cd8)) return;
++    Screen screen;
++    u32 cell = 0;
++    for (u8 column : kBarColumns)
++        if (empty(screen, column * 60 + 5, kBarTop - 3)) { cell = column * 60 + 5; break; }
++    if (!cell) return;
++    const u32 ground = screen.pixel(cell, kBarTop - 3);
++    const song_position::Reader reader = {
++        reinterpret_cast<const u8*>(static_cast<Address>(word(kProject))), reinterpret_cast<const song_position::Scale*>(::opxy::platform::at<const u8>(0x840a9ec0)),
++        stock<u32()>(0x8d5aadac)(), stock<u32(u32)>(0x8d5aadd4)};
++    // The sequencer's ticks in the scene, and the song's place it plays.
++    const song_position::Position position = reader.read(word(0x86bd0068), word(0x860c9b44));
++    if (!position.bars) return;
++    char text[24];
++    unsigned width = 0;
++    const u32 length = mixer_icons::fit(text, song_position::print(position, text), kBarWidth, width);
++    mixer_icons::write(screen, cell + (kBarWidth - width) / 2, kBarTop, text, length, (ground >> 5 & 63) > 24 ? kDark : kLight);
++}
++
++// The active project (stock's pointer, and the generation its swap counts): when it changes, the
++// icons are those read with it, or none for a new project.
++u32 generation;
++void sync_icons() {
++    const u32 project = word(kProject), count = word(kProject + 0x14);
++    if (project == sdk_track_icons.project && count == generation) return;
++    const bool read = project && sdk_track_icons_read.project == project;
++    for (u32 t = 0; t < track_icon_tracks; ++t) sdk_track_icons.choices[t] = read ? sdk_track_icons_read.choices[t] : 0;
++    sdk_track_icons.project = project;
++    sdk_track_icons_read.project = 0;
++    generation = count;
++}
++// The track whose icon was just turned, its choice named under it for this many more frames.
++u32 turned_track, turned_frames;
++const u32 kTurnedFrames = 45;
++static_assert(track_icon_choices == mixer_icons::choices, "one choice each");
++// Shift and the fourth encoder: the selected instrument track's icon, a step at a time.
++bool turn_icon(const i32* event) {
++    const i32 track = static_cast<i32>(selected_track());
++    if (track < 0 || track >= static_cast<i32>(kTitles) || !event) return false;
++    sync_icons();
++    u8& choice = sdk_track_icons.choices[track];
++    const i32 next = static_cast<i32>(choice) + (event[1] > 0 ? 1 : event[1] < 0 ? -1 : 0);
++    if (next >= 0 && next < static_cast<i32>(track_icon_choices) && next != choice) {
++        choice = static_cast<u8>(next);
++        stock<void()>(0x8d585ee8)();  // the project changed: stock saves it
++    }
++    turned_track = static_cast<u32>(track);
++    turned_frames = kTurnedFrames;
++    return true;
++}
++
++// The icons go over the drawn screen, on the instrument tracks' half only.
++void draw_icons(const Place& place, const bool* selected, u32 colour) {
++    const extensions::Page* page = icons_page();
++    if (!page || !word(0x86c05cd8)) return;
++    sync_icons();
++    Screen screen;
++    for (u32 t = 0; t < kTitles; ++t) {
++        if (place.black && covered(screen, place.centre + t * place.step, place.top)) continue;
++        mixer_icons::draw(screen, place.centre + t * place.step, place.top, stock<const char*(u32)>(0x8d587888)(t), *page->icon_set,
++                          page->icon_text ? *page->icon_text : 0, selected[t] ? on_strip(t, place.black, colour) : place.black || t < 2 ? kLight : kDark,
++                          sdk_track_icons.choices[t], turned_frames && turned_track == t);
++    }
++}
++}  // namespace
++void track_icons_start() { sdk_track_icons_sync = sync_icons; }
++}}  // namespace opxy::platform
++
++using namespace opxy;
++using namespace opxy::platform;
++
++// `hidden`: stock hides the titles while it briefly shows the effect icons (y 5-22, in the
++// numbers' place). The track icons, below them, stay.
++// Sets the titles, `titles` in the screen (a: 0-7, b: 8-15); answers the selected ones' colour
++// when the icons 1-8 show too, else 0.
++static u32 set_titles(unsigned char* screen, u32 offset, Titles& bound, unsigned int hidden, bool* selected, bool black) {
++    if (!screen) return 0;
++    unsigned char** titles = reinterpret_cast<unsigned char**>(screen + offset);
++    const i32 track = static_cast<i32>(selected_track());
++    const u8 held = *reinterpret_cast<volatile u8*>(kHeld);
++    const bool aux = track >= 8;
++    for (u32 i = 0; i < kTitles; ++i)
++        selected[i] = held ? ((held >> i) & 1) != 0 : track >= 0 && static_cast<u32>(track & 7) == i;
++    const u32 colour = mixer_colour();
++    for (u32 i = 0; i < 2 * kTitles; ++i) {
++        if (!titles[i]) continue;
++        const bool half_shown = (i >= kTitles) == aux && !hidden;
++        titles[i][kVisible] = half_shown && (colour || selected[i % kTitles]) ? 1 : 0;
++    }
++    if (!colour) return 0;
++    const u32 icons = aux ? 0 : colour;
++    const unsigned char* svg = reinterpret_cast<const unsigned char*>(at(screen, 8));
++    if (!svg) return icons;
++    if (svg != bound.svg || titles[0] != bound.first) {
++        bound.count = 0;
++        bound.record_id = 0;
++        for (u32 i = 0; i < 2 * kTitles; ++i) collect(bound, titles[i], static_cast<u8>(i), 0);
++        bound.svg = svg;
++        bound.first = titles[0];
++    }
++    const u32 id = colour_record(svg, bound, colour);
++    for (u32 p = 0; p < bound.count; ++p) {
++        const Path& path = bound.paths[p];
++        const bool on = selected[path.title % kTitles];
++        if (path.text) {
++            *reinterpret_cast<aliased_word*>(path.node + kTextColour) = on ? on_strip(path.title % kTitles, black, colour) : path.original;
++            continue;
++        }
++        select_fill(path.node, static_cast<unsigned short>(on && id ? id : path.original));
++    }
++    return icons;
++}
++
++// Stock's bars reach y 28 at the top, over the icons (y 24 down). While the icons show, the
++// whole scale ends below them, and below their text when it is on. Stock multiplies, then
++// places: a send's top is 215 less its level x 187, and a volume's bar, up to 20 high, is
++// centred at 38 plus (1 - volume) x 180. These answer the products. The auxiliary tracks'
++// half shows no icons and keeps stock's scale.
++static u32 bars_top() {
++    const extensions::Page* page = icons_page();
++    if (!page || !mixer_colour() || static_cast<i32>(selected_track()) >= static_cast<i32>(kTitles)) return 0;
++    const bool text = page->icon_text && *page->icon_text;
++    return kMixerPlace.top + (text ? mixer_icons::text_drop + mixer_icons::text_height : mixer_icons::icon_size) + 2;
++}
++float sdk_mixer_send_height(float level, float height) {
++    const u32 top = bars_top();
++    return level * (top ? static_cast<float>(215 - static_cast<i32>(top)) : height);
++}
++float sdk_mixer_volume_drop(float below, float height) {
++    const u32 top = bars_top();
++    if (!top) return below * height;
++    const i32 highest = static_cast<i32>(top) + 10;  // the full volume's centre
++    return below * static_cast<float>(218 - highest) + static_cast<float>(highest - 38);
++}
++
++// In place of stock's title loop and the draw after it (8d5463d8, 8d51fe1c).
++void sdk_mixer_titles(unsigned char* screen, unsigned int hidden) {
++    bool selected[kTitles] = {};
++    const u32 colour = set_titles(screen, 0x78, mixer_titles, hidden, selected, false);
++    stock<void(void*, u32)>(0x8d51fe1c)(screen, 1);
++    if (colour && icons_page()) draw_icons(kMixerPlace, selected, colour);
++    if (turned_frames) --turned_frames;
++}
++
++// In place of the arranger's draw (pattern.svg), its last step, after stock's own title loop.
++void sdk_arranger_draw(unsigned char* screen, u32 mode) {
++    bool selected[kTitles] = {};
++    const bool on = arranger_on();
++    const u32 colour = on ? set_titles(screen, 0x638, arranger_titles, 0, selected, true) : 0;
++    stock<void(void*, u32)>(0x8d51fe1c)(screen, mode);
++    if (colour) draw_icons(kArrangerPlace, selected, colour);
++    draw_bar();
++    if (turned_frames) --turned_frames;
++}
++
++// The mixer's encoder handler (8c09358c), from its dispatcher: Shift gives positions 4-7, which
++// stock takes as 0-3. On M1 (page 0) Shift and the fourth encoder choose the track's icon.
++void sdk_mixer_turn(void* controller, u32 position, const i32* event) {
++    if (position == 7 && controller && !at(controller, 0x88) && icons_page() && turn_icon(event)) return;
++    stock<void(void*, u32, const i32*)>(0x8c09358c)(controller, position, event);
++}
++void sdk_arranger_turn(void* controller, u32 position, const i32* event) {
++    if (position == 7 && arranger_on() && turn_icon(event)) return;
++    sdk_arranger_stock_turn(controller, position, event);
++}
+diff --git a/sdk/platform/opxy-1.2.1/extension_page.cpp b/sdk/platform/opxy-1.2.1/extension_page.cpp
+new file mode 100644
+index 0000000..5ae5382
+--- /dev/null
++++ b/sdk/platform/opxy-1.2.1/extension_page.cpp
+@@ -0,0 +1,342 @@
++// An extension's own page in stock's settings menu (docs/prefs-pages.md): a
++// grid the encoders move through and toggle, drawn from the extension's
++// artwork as a standalone document. Stock 1.2.1 builds the menu once, at
++// 8c088240; the entry hook lets it register its eight pages, then registers
++// this one with stock's own register (8c09b370), which asks the controller for
++// its screen and keeps both at the menu's ninth row.
++//
++// Like stock's USB routing, the page keeps four presets (user1..user4) and a
++// mode: off, or the preset in use. Stock saves them as its own settings.
++#include "opxy/extension.hpp"
++#include "../extension_runtime.hpp"
++#include "stock.hpp"
++
++extern "C" {
++void* sdk_prefs_build() __asm__("sdk_prefs_build");
++void* sdk_prefs_stock_build() __asm__("sdk_prefs_stock_build");
++}
++
++namespace opxy { namespace platform {
++namespace {
++using extensions::Choice;
++using extensions::Page;
++
++// The 76-byte stock screen object, used here only as a standalone document
++// (constructor 8d520844 with ID 0: no stock screen registration).
++struct Leaf { u32 vtable; i32 matrix[9]; };
++struct Document {
++    const void* vtable;
++    const char* asset;
++    const void* svg;  // the loaded artwork, 0 until it loads
++    u32 stock12[16];
++};
++static_assert(sizeof(Document) == 76, "Stock 1.2.1 screen object");
++
++const u32 kMax = 8, kPresets = 4, kChoices = 13;
++// Rows shown at once below the headers; the rest scroll, as stock's USB list.
++const u32 kWindow = 6;
++const Page* page;
++// A choice's character in its node IDs and setting key: 1-9, then a.
++char choice_digit(u32 k) { return static_cast<char>(k < 9 ? '1' + k : 'a' + k - 9); }
++
++// Stock's integer settings (constructor 8c089110, 0x18 bytes from stock's new):
++// stock saves and loads each under its key. The value is at +0x14, shifted 10.
++void* setting(const char* key, i32 value, i32 max) {
++    void* s = stock<void*(u32)>(0x8d4d2900)(0x18);
++    if (s) stock<void(void*, const char*, i32, i32, i32)>(0x8c089110)(s, key, value, 0, max);
++    return s;
++}
++i32 value_of(void* s) { return stock<i32(void*)>(0x8c088caa)(s); }
++void load(void* s) { stock<void(void*)>(0x8c088da0)(s); }
++void save(void* s, i32 value) {
++    stock<void(void*, i32)>(0x8c088c98)(s, value);
++    stock<void(void*)>(0x8c088d50)(s);
++}
++// Keys "xpg_mode" and "xpg_<preset><row>", both from 1.
++char row_keys[kPresets][kMax][8];
++void* mode_setting;
++void* row_settings[kPresets][kMax];
++char choice_keys[kChoices][8];
++void* choice_settings[kChoices];
++u8 presets[kPresets][kMax];
++u32 mode;        // 0 off, else the preset in use
++u32 shown = 1;   // the preset the grid shows and edits: the one in use, or the last
++bool restored;
++
++// The extension's grid and switch follow the mode.
++void apply() {
++    if (!page) return;
++    if (mode) shown = mode;
++    if (page->on) *page->on = mode != 0;
++    for (u32 r = 0; r < page->rows; ++r) page->cells[r] = presets[shown - 1][r];
++}
++
++u32 choice_count() { return page->choices ? (page->choice_count < kChoices ? page->choice_count : kChoices) : 0; }
++
++Document document;
++bool constructed, bound;
++// A node and its authored origin.
++struct Placed { Leaf* leaf; i32 x, y; };
++Placed bound_node(const char* id) {
++    Leaf* leaf = static_cast<Leaf*>(find_node(&document, id));
++    return {leaf, leaf ? leaf->matrix[6] : 0, leaf ? leaf->matrix[7] : 0};
++}
++// Grid rows: their label, slots and cells, authored at their own rows. Choice
++// rows: label and value, all authored at the first row and moved down to theirs.
++Placed row_labels[kMax], slots[kMax][kMax], cells[kMax][kMax];
++Placed choice_labels[kChoices], choice_values[kChoices];
++Placed cursor, choice_cursor;
++Placed modes[1 + kPresets];  // "off", "user1".."user4"
++u8 shown_value[kChoices];
++u32 row, column, top;  // the cursor's row (grid rows, then choices) and the first row shown
++
++void document_destroy(Document* d) { stock<void(Document*)>(0x8d51fdb8)(d); }
++void document_frame(Document*, i32) {}
++void document_init(Document*) {}
++// Stock's method table for a screen object: destructors, a stock entry, frame,
++// init and a stock entry, as the master processor panel uses it.
++const void* const document_methods[6] = {
++    reinterpret_cast<const void*>(document_destroy), reinterpret_cast<const void*>(document_destroy),
++    reinterpret_cast<const void*>(0x8d51fcd4), reinterpret_cast<const void*>(document_frame),
++    reinterpret_cast<const void*>(document_init), reinterpret_cast<const void*>(0x8c0867f0)};
++
++void set_matrix(Leaf* leaf, const i32* matrix) { stock<void(Leaf*, const i32*)>(0x8d5f06a6)(leaf, matrix); }
++// A path node upright at unit scale with its origin at (x, y), Q10 pixels, as
++// the SDK's player screens place theirs.
++void place(Leaf* leaf, i32 x, i32 y) {
++    if (!leaf || (leaf->matrix[0] == 1024 && leaf->matrix[4] == 1024 && leaf->matrix[6] == x && leaf->matrix[7] == y))
++        return;
++    i32 matrix[9];
++    for (u32 i = 0; i < 9; ++i) matrix[i] = leaf->matrix[i];
++    matrix[0] = matrix[4] = 1024;
++    matrix[6] = x;
++    matrix[7] = y;
++    set_matrix(leaf, matrix);
++}
++// A hidden node moves this far right of its place, outside the display.
++const i32 kHidden = 1024 << 10;
++// Cells are 30 pixels apart across, as in stock's USB grid, and 18 down.
++const i32 kColumn = 30 << 10, kRow = 18 << 10;
++
++// Binds row_<r>, slot_<r>_<c>, cell_<r>_<c> (from 1), choice_label_<k> and
++// choice_value_<k> (from 1), cell_cursor, choice_cursor and mode_0..mode_4 once
++// the artwork has loaded.
++bool bind() {
++    if (!constructed) {
++        stock<void(Document*, u32, const char*)>(0x8d520844)(&document, 0, page->asset);
++        document.vtable = document_methods;
++        constructed = true;
++    }
++    if (!document.svg) stock<void(Document*)>(0x8d520ce0)(&document);
++    if (!document.svg) return false;
++    char cell[] = "cell_0_0", slot[] = "slot_0_0", label[] = "row_0";
++    for (u32 r = 0; r < page->rows; ++r) {
++        label[4] = static_cast<char>('1' + r);
++        row_labels[r] = bound_node(label);
++        for (u32 c = 0; c < page->columns; ++c) {
++            cell[5] = slot[5] = static_cast<char>('1' + r);
++            cell[7] = slot[7] = static_cast<char>('1' + c);
++            cells[r][c] = bound_node(cell);
++            slots[r][c] = bound_node(slot);
++        }
++    }
++    char choice_label[] = "choice_label_0", choice_value[] = "choice_value_0";
++    for (u32 k = 0; k < choice_count(); ++k) {
++        choice_label[13] = choice_value[13] = choice_digit(k);
++        choice_labels[k] = bound_node(choice_label);
++        choice_values[k] = bound_node(choice_value);
++        if (choice_labels[k].leaf) set_text(choice_labels[k].leaf, page->choices[k].label);
++        shown_value[k] = 0xff;
++    }
++    cursor = bound_node("cell_cursor");
++    choice_cursor = bound_node("choice_cursor");
++    char name[] = "mode_0";
++    for (u32 i = 0; i <= kPresets; ++i) {
++        name[5] = static_cast<char>('0' + i);
++        modes[i] = bound_node(name);
++    }
++    return true;
++}
++
++// The screen: its name in the menu, no action label, and its frame.
++struct Screen { const void* const* vtable; };
++const char* screen_name(Screen*) { return page ? page->label : ""; }
++const char* screen_action(Screen*) { return nullptr; }
++// A node moved down `rows` rows from where it was authored; hidden when its
++// row is outside the window.
++void show(const Placed& p, i32 rows, bool visible) {
++    place(p.leaf, p.x + (visible ? 0 : kHidden), p.y + rows * kRow);
++}
++bool in_window(u32 at) { return at >= top && at < top + kWindow; }
++void screen_render(Screen*, void*) {
++    if (!page || (!bound && !(bound = bind()))) return;
++    const i32 first = static_cast<i32>(top);
++    for (u32 r = 0; r < page->rows; ++r) {
++        const bool visible = in_window(r);
++        show(row_labels[r], -first, visible);
++        for (u32 c = 0; c < page->columns; ++c) {
++            show(slots[r][c], -first, visible);
++            show(cells[r][c], -first, visible && ((presets[shown - 1][r] >> c) & 1));
++        }
++    }
++    for (u32 k = 0; k < choice_count(); ++k) {
++        const Choice& choice = page->choices[k];
++        const u32 at = page->rows + k;
++        show(choice_labels[k], static_cast<i32>(at) - first, in_window(at));
++        show(choice_values[k], static_cast<i32>(at) - first, in_window(at));
++        const u8 v = *choice.value < choice.count ? *choice.value : 0;
++        if (v != shown_value[k] && choice_values[k].leaf) {
++            set_text(choice_values[k].leaf, choice.values[v]);
++            shown_value[k] = v;
++        }
++    }
++    const bool on_grid = row < page->rows;
++    place(cursor.leaf, cursor.x + static_cast<i32>(column) * kColumn + (on_grid ? 0 : kHidden),
++          cursor.y + (static_cast<i32>(row) - first) * kRow);
++    show(choice_cursor, static_cast<i32>(row) - first, !on_grid);
++    for (u32 i = 0; i <= kPresets; ++i) show(modes[i], 0, i == mode);
++    stock<void(Document*, u32)>(0x8d51fe1c)(&document, 0);
++}
++const void* const screen_methods[3] = {reinterpret_cast<const void*>(screen_name),
++                                       reinterpret_cast<const void*>(screen_action),
++                                       reinterpret_cast<const void*>(screen_render)};
++Screen screen = {reinterpret_cast<const void* const*>(screen_methods)};
++
++// The controller, as stock's USB grid: the second encoder steps the mode (off,
++// user1..user4), the third moves through the grid's rows and on to the choices,
++// scrolling, and the fourth through columns or a choice's values. Pressing the
++// second, third or fourth toggles the cell in the preset shown. Stock keeps
++// every key.
++struct Controller { const void* const* vtable; };
++u32 controller_key(Controller*, const u32*) { return 0; }
++void step(u32& at, i32 by, u32 count) {
++    const i32 next = static_cast<i32>(at) + by;
++    at = next < 0 ? 0 : next >= static_cast<i32>(count) ? count - 1 : static_cast<u32>(next);
++}
++void controller_turn(Controller*, u32 encoder, const i32* event) {
++    if (!page) return;
++    const i32 by = event[1] > 0 ? 1 : event[1] < 0 ? -1 : 0;
++    if (encoder == 1 && by && page->rows) {  // the presets hold the grid
++        const u32 before = mode;
++        step(mode, by, 1 + kPresets);
++        if (mode != before) {
++            apply();
++            if (mode_setting) save(mode_setting, static_cast<i32>(mode));
++        }
++    } else if (encoder == 2) {
++        step(row, by, page->rows + choice_count());
++        if (row < top) top = row;
++        if (row >= top + kWindow) top = row + 1 - kWindow;
++    } else if (encoder == 3 && row < page->rows) {
++        step(column, by, page->columns);
++    } else if (encoder == 3 && by) {
++        const u32 k = row - page->rows;
++        const Choice& choice = page->choices[k];
++        u32 v = *choice.value < choice.count ? *choice.value : 0;
++        step(v, by, choice.count);
++        if (v != *choice.value) {
++            *choice.value = static_cast<u8>(v);
++            if (choice_settings[k]) save(choice_settings[k], static_cast<i32>(v));
++        }
++    }
++}
++void controller_press(Controller*, u32 encoder) {
++    if (!page || encoder < 1 || encoder > 3 || row >= page->rows) return;
++    u8& cells_row = presets[shown - 1][row];
++    cells_row = static_cast<u8>(cells_row ^ (1u << column));
++    apply();
++    if (row_settings[shown - 1][row]) save(row_settings[shown - 1][row], cells_row);
++}
++void controller_none(Controller*) {}
++void* controller_screen(Controller*) { return &screen; }
++const void* const controller_methods[7] = {
++    reinterpret_cast<const void*>(controller_key), reinterpret_cast<const void*>(controller_turn),
++    reinterpret_cast<const void*>(controller_press), reinterpret_cast<const void*>(controller_none),
++    reinterpret_cast<const void*>(controller_none), reinterpret_cast<const void*>(controller_none),
++    reinterpret_cast<const void*>(controller_screen)};
++Controller controller = {reinterpret_cast<const void* const*>(controller_methods)};
++
++// The first extension's page, if it is well formed.
++const Page* find_page() {
++    u32 count = 0;
++    const ExtensionEntry* list = extension_collection(count);
++    for (u32 i = 0; list && i < count && i < 16; ++i) {
++        if (!list[i].hooks->page) continue;
++        const Page* p = list[i].hooks->page();
++        if (p && p->label && p->asset && p->rows <= kMax && p->columns <= kMax &&
++            (p->rows ? p->cells && p->columns : p->choice_count) && (!p->choice_count || p->choices)) return p;
++    }
++    return nullptr;
++}
++
++// The settings, made at boot with the extension's grid as every preset's
++// default and user1 in use.
++void make_settings() {
++    mode = 1;
++    if (page->rows) mode_setting = setting("xpg_mode", 1, kPresets);
++    for (u32 p = 0; p < kPresets; ++p)
++        for (u32 r = 0; r < page->rows; ++r) {
++            char* key = row_keys[p][r];
++            const char text[] = "xpg_";
++            for (u32 i = 0; i < 4; ++i) key[i] = text[i];
++            key[4] = static_cast<char>('1' + p);
++            key[5] = static_cast<char>('1' + r);
++            key[6] = 0;
++            presets[p][r] = page->cells[r];
++            row_settings[p][r] = setting(key, page->cells[r], 255);
++        }
++    for (u32 k = 0; k < choice_count(); ++k) {
++        char* key = choice_keys[k];
++        const char text[] = "xpg_c";
++        for (u32 i = 0; i < 5; ++i) key[i] = text[i];
++        key[5] = choice_digit(k);
++        key[6] = 0;
++        const Choice& choice = page->choices[k];
++        choice_settings[k] = choice.count ? setting(key, *choice.value, static_cast<i32>(choice.count - 1)) : nullptr;
++    }
++}
++}  // namespace
++
++// The page in the menu, or null: its mixer icons' choices (extension_mixer.cpp).
++const Page* extension_settings_page() { return page; }
++
++// Once on the controller path, where stock's settings can be read (not at boot,
++// when the menu is built): load the saved values and apply them.
++void extension_page_restore() {
++    if (restored || !page) return;
++    restored = true;
++    track_icons_start();
++    if (mode_setting) {
++        load(mode_setting);
++        const i32 m = value_of(mode_setting);
++        mode = m >= 0 && m <= static_cast<i32>(kPresets) ? static_cast<u32>(m) : 1;
++    }
++    for (u32 p = 0; p < kPresets; ++p)
++        for (u32 r = 0; r < page->rows; ++r)
++            if (row_settings[p][r]) {
++                load(row_settings[p][r]);
++                presets[p][r] = static_cast<u8>(value_of(row_settings[p][r]));
++            }
++    for (u32 k = 0; k < choice_count(); ++k)
++        if (choice_settings[k]) {
++            load(choice_settings[k]);
++            const i32 v = value_of(choice_settings[k]);
++            if (v >= 0 && v < static_cast<i32>(page->choices[k].count)) *page->choices[k].value = static_cast<u8>(v);
++        }
++    apply();
++}
++}}  // namespace opxy::platform
++
++using namespace opxy;
++using namespace opxy::platform;
++
++// Stock's menu build, then the extension's page at its ninth row.
++void* sdk_prefs_build() {
++    void* prefs = sdk_prefs_stock_build();
++    page = find_page();
++    if (prefs && page) {
++        make_settings();
++        stock<void(void*, void*)>(0x8c09b370)(prefs, &controller);
++    }
++    return prefs;
++}
+diff --git a/sdk/platform/opxy-1.2.1/extension_stock.cpp b/sdk/platform/opxy-1.2.1/extension_stock.cpp
+index 507fcab..18f3bce 100644
+--- a/sdk/platform/opxy-1.2.1/extension_stock.cpp
++++ b/sdk/platform/opxy-1.2.1/extension_stock.cpp
+@@ -145,6 +145,7 @@ using namespace opxy;
+ using namespace opxy::platform;
+ 
+ void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
++    extension_page_restore();
+     extensions_sync();
+     stock<void(u32, u32)>(0x8d5986b8)(controller, elapsed);
+ #ifdef OPXY_PLAIN_EXTENSIONS
+diff --git a/sdk/platform/opxy-1.2.1/mixer_icon_data.hpp b/sdk/platform/opxy-1.2.1/mixer_icon_data.hpp
+new file mode 100644
+index 0000000..e84deec
+--- /dev/null
++++ b/sdk/platform/opxy-1.2.1/mixer_icon_data.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++// Generated by make_icons.py: 4-bit coverage, two pixels a byte (low nibble first).
++// The labels are rasterized from Work Sans (SIL Open Font License 1.1).
++namespace mixer_icons {
++const unsigned icon_size = 15, icon_count = 13, set_count = 3, text_height = 11;
++const unsigned char icons[set_count][icon_count][113] = {
++{{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,208,255,255,13,0,253,255,223,0,15,0,0,0,0,15,0,240,0,215,223,24,240,0,0,15,171,2,163,11,15,0,240,167,0,0,176,247,0,0,223,2,0,0,211,15,0,240,15,0,0,0,255,0,0,223,3,0,0,211,15,0,240,168,0,0,176,247,0,0,31,188,3,179,11,15,0,240,0,215,223,7,240,0,0,13,0,0,0,0,13,0},
++{0,0,164,253,173,4,0,0,0,217,38,32,214,9,0,0,185,1,0,0,177,9,0,212,1,0,0,0,209,4,160,6,32,235,43,0,166,0,45,0,123,113,11,32,13,240,0,224,1,225,0,240,0,46,0,123,113,11,32,13,160,6,32,235,43,0,166,0,212,1,0,0,0,209,3,0,185,1,0,0,177,9,0,16,222,38,32,214,30,0,0,165,164,253,173,163,5,0,160,5,0,0,0,165,0,0,29,0,0,0,16,13,0},
++{0,61,0,0,0,48,13,0,80,29,0,0,16,93,0,0,128,11,0,0,139,0,0,0,176,8,0,184,0,0,0,0,209,5,213,1,0,0,254,255,255,255,255,255,14,240,0,0,0,0,0,240,0,15,0,0,0,0,0,15,240,255,255,255,255,255,255,0,15,0,0,0,0,0,15,240,0,0,0,0,0,240,0,15,0,0,0,0,0,15,240,0,0,0,0,0,240,0,254,255,255,255,255,255,14,0,0,0,0,0,0,0,0},
++{0,0,0,208,0,0,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,0,99,111,3,0,0,0,96,205,137,201,109,0,0,194,59,0,0,48,203,2,208,255,255,255,255,255,223,0,0,0,0,0,0,0,0,208,255,255,255,255,255,223,0,194,59,0,0,48,203,2,0,96,221,137,217,109,0,0,0,0,99,111,3,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,0,208,0,0,0,0},
++{0,0,0,0,0,0,0,0,16,254,255,255,255,30,0,0,165,0,0,0,176,5,0,144,6,0,0,0,150,0,0,253,255,255,255,255,13,0,192,3,0,0,0,195,0,0,60,0,0,0,48,12,0,160,5,0,0,0,165,0,0,135,0,0,0,144,7,0,48,13,0,0,0,61,0,0,224,2,0,0,226,0,0,0,105,0,0,96,9,0,0,80,11,0,0,91,0,0,0,225,255,255,239,1,0,0,0,0,0,0,0,0,0},
++{0,254,255,255,255,255,14,0,240,0,0,0,0,240,0,0,15,0,232,8,0,15,0,240,0,224,227,0,240,0,0,15,0,232,8,0,15,0,240,0,0,0,0,240,0,0,15,64,236,76,0,15,0,240,64,77,65,77,240,0,0,15,76,0,64,12,15,0,240,224,1,0,225,240,0,0,15,76,0,64,12,15,0,240,64,77,65,77,240,0,0,15,64,236,76,0,15,0,240,0,0,0,0,240,0,0,254,255,255,255,255,14,0},
++{0,0,13,0,0,13,0,0,0,240,0,0,240,0,0,0,0,15,0,0,15,0,0,0,240,0,0,240,0,0,0,0,15,0,0,15,0,0,0,240,0,0,240,0,0,0,0,76,0,64,12,0,0,0,64,77,65,77,0,0,0,0,64,252,76,0,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,0,208,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,16,0,0,0,0,0,0,214,238,42,0,0,0,0,200,3,113,29,0,0,0,228,1,0,128,26,0,0,216,4,0,0,161,94,0,211,1,0,0,0,48,30,96,9,0,0,0,0,176,4,181,0,0,0,0,0,60,0,125,1,0,0,16,200,0,32,250,255,255,255,174,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,224,255,255,255,255,255,239,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,224,255,255,255,255,255,239,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,224,255,13,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,254,239,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,224,255,14,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,253,239,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,178,190,2,0,0,0,0,176,23,183,0,0,0,0,0,15,0,15,0,0,0,0,240,0,240,0,0,0,0,0,15,0,15,0,0,0,13,240,0,240,0,13,0,208,2,123,113,11,210,0,0,121,32,235,43,128,9,0,32,62,0,0,48,46,0,0,64,126,2,114,78,0,0,0,32,217,223,41,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,0,208,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,64,218,223,74,0,0,0,144,109,2,98,157,0,0,144,27,0,0,64,158,0,64,29,0,0,64,78,77,0,106,0,0,64,78,96,10,208,2,0,64,78,0,210,0,15,0,0,77,0,0,15,224,2,0,0,0,0,210,0,106,0,0,0,0,96,10,64,29,0,0,0,16,61,0,144,27,0,0,16,155,0,0,144,109,2,98,157,0,0,0,64,218,223,58,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,254,255,255,255,255,255,255,254,0,0,0,0,0,0,240,15,80,94,0,80,94,0,255,0,229,5,0,229,5,240,15,0,0,0,0,0,0,255,255,255,255,255,255,255,255,15,0,165,0,160,5,0,255,0,80,10,0,90,0,240,15,0,165,0,160,5,0,255,0,80,10,0,90,0,240,254,255,255,255,255,255,255,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}},
++{{64,236,76,0,64,236,76,64,77,65,77,64,77,65,77,76,0,64,12,76,0,64,236,1,0,225,224,1,0,225,76,0,64,12,76,0,64,76,77,65,77,64,77,65,77,64,236,76,0,64,236,76,0,0,0,0,0,0,0,0,64,236,76,0,64,236,76,64,77,65,77,64,77,65,77,76,0,64,12,76,0,64,236,1,0,225,224,1,0,225,76,0,64,12,76,0,64,76,77,65,77,64,77,65,77,64,236,76,0,64,236,76,0},
++{0,0,0,0,0,0,0,0,0,64,218,223,74,0,0,0,144,109,2,98,157,0,0,144,27,0,0,16,155,0,64,29,0,0,0,16,77,0,106,0,0,0,0,96,10,208,2,0,232,8,0,210,0,15,0,224,227,0,0,15,224,2,0,232,8,0,210,0,106,0,0,0,0,96,10,64,29,0,0,0,16,61,0,144,27,0,0,16,155,0,0,144,109,2,98,157,0,0,0,64,218,223,58,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,64,218,223,74,0,0,0,144,109,2,98,157,0,0,144,27,0,0,16,155,0,64,29,0,0,0,16,77,0,254,255,255,255,255,255,14,208,2,0,0,0,0,210,0,15,0,0,0,0,0,15,224,2,0,0,0,0,210,0,254,255,255,255,255,255,14,64,29,0,0,0,16,61,0,144,27,0,0,16,155,0,0,144,109,2,98,157,0,0,0,64,218,223,58,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,64,218,223,74,0,0,0,144,109,2,98,157,0,0,144,27,0,0,16,155,0,64,29,0,0,0,16,77,0,106,0,0,0,0,96,10,208,2,0,0,0,0,210,0,254,255,255,255,255,255,14,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,208,255,255,255,255,255,223,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,215,223,219,223,24,0,0,171,18,220,28,163,11,0,167,0,167,176,7,176,7,208,2,208,2,211,0,211,0,15,0,15,0,15,0,15,208,3,208,3,211,0,211,0,168,0,168,176,7,176,7,16,188,19,236,28,179,11,0,0,215,223,219,223,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,224,255,255,255,255,255,239,0,45,0,0,0,0,32,13,160,6,0,0,0,0,166,0,212,1,0,0,0,209,3,0,185,1,0,0,177,9,0,0,217,38,32,214,9,0,0,0,164,253,173,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,32,45,0,0,0,0,0,0,217,9,0,0,0,0,0,226,210,3,0,0,0,0,176,6,182,0,0,0,0,64,13,0,77,0,0,0,0,92,0,80,12,0,0,0,197,0,0,192,5,0,0,208,4,0,0,212,0,0,112,10,0,0,0,107,0,16,62,0,0,0,32,30,0,152,0,0,0,0,144,8,208,255,255,255,255,255,223,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,253,255,255,255,255,255,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,253,255,255,255,255,255,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,253,255,255,255,255,255,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,13,0,13,0,13,0,13,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,13,0,13,0,13,0,13,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,178,190,2,0,0,0,0,176,23,183,0,0,0,0,0,30,16,14,0,0,0,0,176,23,183,0,0,0,0,0,178,190,2,0,0,178,190,2,0,0,0,0,176,23,183,0,0,0,0,0,30,16,14,0,0,0,0,176,23,183,0,0,0,0,0,178,190,2,0,0,178,190,2,0,0,0,0,176,23,183,0,0,0,0,0,30,16,14,0,0,0,0,176,23,183,0,0,0,0,0,178,190,2,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,196,206,4,0,0,0,0,212,20,212,4,0,0,0,192,4,0,196,0,0,0,0,15,0,0,15,0,0,0,240,0,0,240,0,0,0,0,15,0,0,15,0,0,0,240,0,0,240,0,0,0,0,15,0,0,15,0,0,0,240,0,0,240,0,0,0,0,15,0,0,15,0,0,0,192,4,0,196,0,0,0,0,212,20,212,4,0,0,0,0,196,206,4,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,254,255,255,255,255,255,14,240,0,0,0,0,0,240,0,15,0,0,0,0,0,15,240,0,64,236,76,0,240,0,15,64,77,65,77,0,15,240,0,76,0,64,12,240,0,15,224,1,0,225,0,15,240,0,76,0,64,12,240,0,15,64,77,65,77,0,15,240,0,64,236,76,0,240,0,15,0,0,0,0,0,15,240,0,0,0,0,0,240,0,254,255,255,255,255,255,14,0,0,0,0,0,0,0,0},
++{0,0,0,80,0,0,0,0,0,0,144,158,0,0,0,0,0,144,28,155,0,0,0,0,144,28,16,155,0,0,0,144,28,0,16,155,0,0,144,28,0,0,16,155,0,144,28,0,0,0,16,155,64,30,0,0,0,0,16,78,144,28,0,0,0,16,155,0,144,28,0,0,16,155,0,0,144,28,0,16,155,0,0,0,144,28,16,155,0,0,0,0,144,28,155,0,0,0,0,0,144,158,0,0,0,0,0,0,80,0,0,0,0}},
++{{0,0,0,0,0,0,0,0,208,0,0,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,208,0,0,0,240,0,0,0,15,0,0,0,15,0,0,240,0,0,0,240,0,0,0,15,0,0,0,15,208,0,240,0,13,0,240,0,15,0,15,240,0,0,15,240,0,240,0,15,0,240,0,15,0,15,240,0,0,15,240,0,240,0,15,208,255,255,255,255,255,255,223,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,13,0,0,0,0,0,0,240,3,0,0,0,0,0,0,127,0,0,0,0,0,0,240,10,0,0,0,0,0,0,239,1,0,0,0,0,0,240,91,0,0,0,0,0,0,95,11,0,0,0,0,0,240,208,4,0,0,0,0,0,15,212,1,0,0,0,0,240,0,184,1,0,0,0,0,15,0,216,4,0,0,0,240,0,0,196,124,36,1,0,13,0,0,64,184,237,13,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,112,7,0,0,0,0,0,0,155,0,0,0,0,0,0,241,11,119,0,0,0,0,64,221,160,10,0,0,0,0,136,15,220,112,7,0,0,176,212,226,30,219,80,24,0,29,91,190,228,92,174,13,0,144,186,185,107,158,0,0,0,232,105,143,209,2,0,0,96,127,243,4,0,0,0,0,244,5,29,0,0,0,0,32,47,0,0,0,0,0,0,208,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,13,0,0,0,0,0,0,240,0,0,0,0,0,0,0,15,208,0,0,0,0,0,240,0,15,0,0,0,0,0,15,240,0,13,0,0,0,240,0,15,240,0,13,0,0,15,240,0,15,240,0,12,240,0,15,240,0,13,0,0,15,240,0,13,0,0,0,240,0,15,0,0,0,0,0,15,208,0,0,0,0,0,240,0,0,0,0,0,0,0,13,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,166,3,0,0,0,0,0,213,214,1,0,0,0,0,192,5,121,0,0,0,0,16,14,64,12,0,0,0,0,180,0,224,1,49,0,0,112,8,0,91,228,204,1,0,90,0,128,232,4,184,0,176,4,0,230,10,0,61,0,61,0,64,95,0,112,8,224,1,0,242,2,0,196,0,13,0,0,13,0,16,13,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,198,6,0,0,0,0,0,227,228,3,0,0,0,0,160,6,166,0,0,0,0,32,30,16,46,0,0,0,0,151,0,144,7,0,0,0,176,5,0,181,0,0,0,0,29,0,16,30,0,16,13,0,0,0,176,5,0,181,0,0,0,0,151,0,144,7,0,0,0,32,30,16,46,0,0,0,0,160,6,166,0,0,0,0,0,227,228,3,0,0,0,0,0,198,6,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,209,0,209,0,209,0,0,96,15,96,15,96,15,0,0,251,0,251,0,251,0,0,226,15,226,15,226,15,0,112,249,112,249,112,249,0,0,61,15,61,15,61,15,0,211,240,211,240,211,240,0,144,7,159,7,159,7,15,0,46,240,46,240,46,240,0,181,0,191,0,191,0,15,160,6,240,6,240,6,240,0,29,0,29,0,29,0,13,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,16,254,255,30,0,0,0,0,151,0,144,7,0,0,0,224,2,0,226,0,0,0,96,11,0,0,107,0,0,0,76,0,0,64,12,0,0,196,0,0,0,192,4,0,176,6,0,0,0,182,0,32,14,0,0,0,0,46,0,121,0,0,0,0,112,9,208,1,0,0,0,0,209,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,45,0,0,0,0,0,0,240,10,0,0,0,0,0,0,223,4,0,0,0,0,0,240,212,0,0,0,0,0,0,15,122,0,0,0,0,0,240,32,254,255,255,30,0,0,15,0,0,0,144,7,0,240,0,0,0,0,211,0,0,15,0,0,0,0,91,0,240,0,0,0,0,80,11,0,15,0,0,0,0,208,3,240,0,0,0,0,0,151,0,13,0,0,0,0,16,13,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,224,255,13,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,254,239,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,224,255,14,0,0,0,0,0,15,0,0,0,0,0,0,240,0,0,0,0,0,0,0,15,0,0,0,0,0,253,239,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,230,7,0,0,0,0,0,225,227,2,0,0,0,0,80,11,121,0,0,0,0,0,120,64,12,112,77,0,0,192,4,224,17,126,11,0,16,30,0,75,136,225,0,0,196,0,96,236,2,30,0,112,8,0,80,3,176,4,0,91,0,0,0,0,105,0,226,1,0,0,0,112,9,208,6,0,0,0,0,194,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,181,2,0,160,3,67,0,225,168,0,64,174,176,13,80,10,30,0,168,13,238,1,105,176,5,160,230,240,58,192,3,136,0,61,62,13,0,13,80,11,224,192,198,0,0,0,210,32,13,154,11,0,0,0,30,165,144,156,0,0,0,160,149,7,247,8,0,0,0,181,45,80,111,0,0,0,0,121,0,161,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
++{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,224,255,239,0,224,255,239,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,15,0,15,0,15,0,15,240,0,240,0,240,0,240,0,13,0,15,0,15,0,13,0,0,240,0,240,0,0,0,0,0,15,0,15,0,0,0,0,240,0,240,0,0,0,0,0,15,0,15,0,0,0,0,224,255,239,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}},
++};
++const char text_chars[] = " abcdefghijklmnopqrstuvwxyz0123456789-()./";
++struct Glyph { unsigned char width; unsigned short offset; };
++const Glyph text_glyphs[] = {{3,0},{6,17},{6,50},{6,83},{6,116},{6,149},{4,182},{5,204},{6,232},{3,265},{3,282},{6,299},{3,332},{10,349},{6,404},{6,437},{6,470},{6,503},{4,536},{5,558},{4,586},{6,608},{5,641},{8,669},{5,713},{5,741},{5,769},{6,797},{4,830},{6,852},{6,885},{6,918},{6,951},{6,984},{6,1017},{6,1050},{6,1083},{5,1116},{4,1144},{4,1166},{3,1188},{4,1205}};
++const unsigned char text_pixels[] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,193,235,5,66,64,11,128,220,11,166,64,11,227,187,78,0,1,0,0,0,0,0,0,0,64,0,0,209,0,0,209,16,0,241,188,29,241,1,150,209,0,195,241,1,150,209,188,29,0,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,17,0,160,204,9,164,0,7,119,0,0,164,0,7,160,204,9,0,17,0,0,0,0,0,0,0,0,0,34,0,0,104,0,17,104,144,204,109,180,0,108,119,0,104,180,0,108,160,204,108,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,17,0,160,204,8,164,0,45,231,204,45,164,0,3,160,204,10,0,17,0,0,0,0,0,0,0,0,69,144,90,192,2,248,157,192,2,192,2,192,2,192,2,0,0,0,0,0,0,0,0,0,0,0,0,17,28,173,110,135,64,59,126,108,164,37,48,190,123,74,17,93,157,171,16,18,0,64,0,0,209,0,0,209,16,0,241,188,29,241,1,90,209,0,88,209,0,88,209,0,88,0,0,0,0,0,0,0,0,0,16,48,15,0,16,13,209,16,13,209,16,13,0,0,0,0,0,16,48,15,0,16,13,209,16,13,209,16,13,193,208,7,2,0,64,0,0,209,0,0,209,0,0,209,64,28,209,212,1,241,221,0,241,161,7,209,16,62,0,0,0,0,0,0,0,0,0,65,32,12,194,32,12,194,32,12,194,0,158,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,16,0,1,0,225,188,187,235,4,241,1,108,64,11,209,0,59,48,11,209,0,59,48,11,209,0,59,48,11,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,16,0,225,189,29,241,1,90,209,0,88,209,0,88,209,0,88,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,17,0,160,204,10,164,0,74,119,0,119,164,0,74,160,204,10,0,17,0,0,0,0,0,0,0,0,0,0,0,0,0,0,16,0,209,188,29,241,1,150,209,0,195,241,1,150,241,188,29,209,16,0,209,0,0,16,0,0,0,0,0,0,0,0,0,17,0,144,204,108,180,0,108,119,0,104,180,0,108,160,204,109,0,1,104,0,0,104,0,0,17,0,0,0,0,0,16,209,157,241,1,209,0,209,0,209,0,0,0,0,0,0,0,0,0,0,0,0,0,1,16,189,94,164,16,3,218,60,51,64,60,189,93,0,1,0,0,0,0,0,0,0,0,64,1,192,2,248,189,192,2,192,2,192,2,112,206,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,194,0,74,194,0,74,194,0,74,210,0,77,176,204,77,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,192,4,225,164,96,8,29,28,112,184,0,241,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,90,112,13,240,180,192,44,164,208,177,118,74,144,91,193,13,48,31,176,9,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,64,13,166,144,218,1,241,6,160,232,97,10,182,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,160,5,225,195,96,8,29,28,96,185,0,240,4,0,13,160,108,0,33,0,0,0,0,0,0,0,0,0,80,204,190,0,210,1,209,3,176,5,96,207,156,0,0,0,0,0,0,0,0,0,0,0,32,186,4,208,35,45,180,0,135,150,0,149,149,0,150,225,0,90,112,205,10,0,17,0,0,0,0,0,0,0,0,0,32,9,215,14,2,14,0,14,0,14,0,14,0,14,0,0,0,0,0,0,0,0,0,80,188,2,212,66,14,51,0,14,0,48,13,0,210,3,64,44,0,244,221,45,0,0,0,0,0,0,0,0,0,0,0,0,64,187,4,210,50,15,0,0,14,0,230,7,0,32,30,101,0,45,209,221,9,0,17,0,0,0,0,0,0,0,0,0,0,0,128,5,0,214,8,32,108,8,176,98,8,199,183,92,83,149,58,0,96,8,0,0,0,0,0,0,0,0,0,0,0,0,144,170,9,208,51,2,193,51,0,243,186,12,16,0,44,131,0,45,192,220,8,0,17,0,0,0,0,0,0,0,0,0,0,32,202,6,208,37,44,164,49,0,198,189,30,245,0,120,241,1,121,96,222,29,0,16,0,0,0,0,0,0,0,0,0,0,166,170,58,50,67,30,0,176,4,0,179,0,0,73,0,0,29,0,0,14,0,0,0,0,0,0,0,0,0,0,0,0,0,48,187,5,240,35,46,224,1,45,128,255,11,211,1,90,181,0,136,176,205,29,0,17,0,0,0,0,0,0,0,0,0,0,64,187,3,226,51,30,165,0,107,226,85,158,48,137,134,146,0,74,176,221,10,0,17,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,16,17,16,238,62,0,0,0,0,0,0,0,0,0,0,0,0,0,0,20,64,11,208,1,179,0,134,0,134,0,164,0,208,0,128,7,0,26,0,0,20,0,180,0,144,5,48,12,0,14,0,14,16,13,96,8,209,1,71,0,0,0,0,0,0,0,0,0,0,0,0,32,64,15,16,0,0,0,0,0,64,0,209,0,118,0,28,32,11,144,4,208,0,148,0,39,0,0,0,0,0};
++}  // namespace mixer_icons
+diff --git a/sdk/platform/opxy-1.2.1/mixer_icons.hpp b/sdk/platform/opxy-1.2.1/mixer_icons.hpp
+new file mode 100644
+index 0000000..b008009
+--- /dev/null
++++ b/sdk/platform/opxy-1.2.1/mixer_icons.hpp
+@@ -0,0 +1,138 @@
++#pragma once
++// Track icons under the mixer's numbers 1-8: which icon a track's preset name
++// asks for, and how icon and label are drawn. No stock calls, so the host tests it.
++#include "mixer_icon_data.hpp"
++
++namespace mixer_icons {
++enum Icon : unsigned char { drums, kick, snare, hat, perc, bass, lead, pad, keys, arp, voice, fx, synth, none };
++struct Kind { Icon icon; const char* label; };
++struct Word { const char* text; Icon icon; const char* label; bool anywhere; };
++
++// Stock's preset folders, and the user's of the same name.
++const Word folders[] = {
++    {"bass", bass, "bass", 0}, {"lead", lead, "lead", 0}, {"pad", pad, "pad", 0}, {"strings", pad, "strings", 0},
++    {"keys", keys, "keys", 0}, {"organ", keys, "organ", 0}, {"pluck", arp, "pluck", 0}, {"bells", keys, "bells", 0},
++    {"vocals", voice, "voice", 0}, {"fx", fx, "fx", 0}};
++// Words in a preset's name, the most telling first; `anywhere` ones also count inside a word (tekicks).
++const Word words[] = {
++    {"kick", kick, "kick", 1}, {"snare", snare, "snare", 1}, {"clap", snare, "clap", 1},
++    {"hihat", hat, "hat", 1}, {"hat", hat, "hat", 0}, {"cymbal", hat, "cymbal", 0}, {"ride", hat, "ride", 0},
++    {"perc", perc, "perc", 0}, {"conga", perc, "conga", 0}, {"bongo", perc, "bongo", 0}, {"tom", perc, "tom", 0},
++    {"shaker", perc, "shaker", 0}, {"drum", drums, "drums", 1}, {"kit", drums, "drums", 0}, {"beat", drums, "drums", 0},
++    {"606", drums, "drums", 0}, {"707", drums, "drums", 0}, {"808", drums, "drums", 0}, {"909", drums, "drums", 0},
++    {"cr78", drums, "drums", 0}, {"linn", drums, "drums", 0}, {"sp1200", drums, "drums", 0},
++    {"bass", bass, "bass", 1}, {"sub", bass, "bass", 0}, {"lead", lead, "lead", 0}, {"pad", pad, "pad", 0},
++    {"string", pad, "strings", 0}, {"choir", voice, "choir", 0}, {"vox", voice, "voice", 0}, {"voc", voice, "voice", 0},
++    {"voice", voice, "voice", 0}, {"piano", keys, "piano", 1}, {"keys", keys, "keys", 0}, {"organ", keys, "organ", 0},
++    {"rhodes", keys, "keys", 0}, {"bell", keys, "bell", 0}, {"pluck", arp, "pluck", 0}, {"arp", arp, "arp", 0},
++    {"seq", arp, "seq", 0}, {"fx", fx, "fx", 0}, {"noise", fx, "noise", 0}, {"horn", lead, "horn", 0},
++    {"ensemble", pad, "strings", 0}, {"synth", synth, "synth", 0}};
++
++inline char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; }
++inline bool letter(char c) { c = lower(c); return c >= 'a' && c <= 'z'; }
++// `word` in text[0, end).
++inline bool has(const char* text, unsigned end, const Word& word) {
++    for (unsigned i = 0; i < end; ++i) {
++        if (!word.anywhere && i && letter(text[i - 1])) continue;
++        unsigned k = 0;
++        while (word.text[k] && i + k < end && lower(text[i + k]) == word.text[k]) ++k;
++        if (!word.text[k]) return true;
++    }
++    return false;
++}
++// A pattern's sound name is "folder/preset", up to 47 characters.
++const unsigned name_limit = 48;
++struct Name { unsigned slash, end, preset; };
++inline Name split(const char* name) {
++    Name n = {0, 0, 0};
++    while (n.end < name_limit && name[n.end]) ++n.end;
++    for (unsigned i = 0; i < n.end; ++i) if (name[i] == '/') { n.slash = i; n.preset = i + 1; }
++    return n;
++}
++// Stock's folder decides, but a drum's or another folder's preset is told by its name.
++inline Kind classify(const char* name) {
++    const Name n = split(name);
++    for (const Word& f : folders) {
++        unsigned k = 0;
++        while (f.text[k] && k < n.slash && lower(name[k]) == f.text[k]) ++k;
++        if (!f.text[k] && k == n.slash) return {f.icon, f.label};
++    }
++    for (const Word& w : words) if (has(name + n.preset, n.end - n.preset, w)) return {w.icon, w.label};
++    for (const Word& w : words) if (has(name, n.slash, w)) return {w.icon, w.label};
++    // A sound no word tells: the neutral icon, over its preset's name.
++    return {n.end > n.preset ? synth : none, ""};
++}
++
++// The user's choice for a track (track_icons.hpp): 0 as the preset's name says, else 1 + an Icon.
++const unsigned choices = none + 2;
++const char* const choice_labels[choices] = {"auto", "drums", "kick", "snare", "hat", "perc", "bass", "lead",
++                                            "pad", "keys", "arp", "voice", "fx", "synth", "no icon"};
++inline Kind kind_of(const char* name, unsigned choice) {
++    if (!choice || choice >= choices) return classify(name);
++    return {static_cast<Icon>(choice - 1), choice_labels[choice]};
++}
++
++inline unsigned nibble(const unsigned char* data, unsigned i) { return (data[i >> 1] >> ((i & 1) * 4)) & 15; }
++inline const Glyph* glyph(char c) {
++    c = lower(c);
++    for (unsigned i = 0; text_chars[i]; ++i) if (text_chars[i] == c) return &text_glyphs[i];
++    return nullptr;
++}
++// How many characters of text[0, end) fit in `room` pixels, and how wide they are.
++inline unsigned fit(const char* text, unsigned end, unsigned room, unsigned& width) {
++    unsigned i = 0;
++    for (width = 0; i < end; ++i) {
++        const Glyph* g = glyph(text[i]);
++        const unsigned w = g ? g->width : 0;
++        if (width + w > room) break;
++        width += w;
++    }
++    return i;
++}
++
++// text[0, end) from x, its cells' top at y.
++template <class Canvas>
++void write(Canvas& canvas, unsigned x, unsigned y, const char* text, unsigned end, unsigned ink) {
++    for (unsigned i = 0; i < end; ++i) {
++        const Glyph* g = glyph(text[i]);
++        if (!g) continue;
++        for (unsigned p = 0; p < g->width * text_height; ++p)
++            if (const unsigned c = nibble(text_pixels + g->offset, p)) canvas.dot(x + p % g->width, y + p / g->width, ink, c);
++        x += g->width;
++    }
++}
++
++const unsigned text_drop = 17, text_room = 56;  // the label's top below the icon's, and its width
++enum Text : unsigned char { text_off, text_type, text_preset };
++// One track's icon centred on `centre` from `top` down, and its label. `turned`: the choice is
++// being made, so its own name shows whatever `text` says.
++// Canvas: void dot(unsigned x, unsigned y, unsigned ink, unsigned coverage /* 1..15 */).
++template <class Canvas>
++void draw(Canvas& canvas, unsigned centre, unsigned top, const char* name, unsigned set, unsigned text, unsigned ink,
++          unsigned choice = 0, bool turned = false) {
++    if (!set || set > set_count || !name) return;
++    const Kind kind = kind_of(name, choice);
++    if (kind.icon != none)
++        for (unsigned i = 0; i < icon_size * icon_size; ++i)
++            if (const unsigned c = nibble(icons[set - 1][kind.icon], i))
++                canvas.dot(centre - icon_size / 2 + i % icon_size, top + i / icon_size, ink, c);
++    if (!turned && text != text_type && text != text_preset) return;
++    const Name n = split(name);
++    // A sound no word tells keeps its preset's name, even among types.
++    const bool typed = turned || (text == text_type && kind.label[0]);
++    const char* label = turned ? choice_labels[choice < choices ? choice : 0] : typed ? kind.label : name + n.preset;
++    unsigned end = 0, width = 0;
++    if (typed) while (label[end]) ++end;
++    else end = n.end - n.preset;
++    end = fit(label, end, text_room, width);
++    write(canvas, centre - width / 2, top + text_drop, label, end, ink);
++}
++
++// Stock's 16-bit pixels: red 5, green 6, blue 5. `ink` is a colour word, red in its low byte.
++inline unsigned short blend565(unsigned short under, unsigned ink, unsigned coverage) {
++    const unsigned r = (ink & 0xff) >> 3, g = (ink >> 8 & 0xff) >> 2, b = (ink >> 16 & 0xff) >> 3, rest = 15 - coverage;
++    return static_cast<unsigned short>(((r * coverage + (under >> 11) * rest) / 15) << 11 |
++                                       ((g * coverage + (under >> 5 & 63) * rest) / 15) << 5 |
++                                       (b * coverage + (under & 31) * rest) / 15);
++}
++}  // namespace mixer_icons
+diff --git a/sdk/platform/opxy-1.2.1/project_companion.cpp b/sdk/platform/opxy-1.2.1/project_companion.cpp
+index c16fd2d..671d191 100644
+--- a/sdk/platform/opxy-1.2.1/project_companion.cpp
++++ b/sdk/platform/opxy-1.2.1/project_companion.cpp
+@@ -29,6 +29,7 @@
+ // loaded project holds that a valid, matching section did not give values for.
+ #include "project_companion.hpp"
+ #include "machine_record.hpp"
++#include "track_icons.hpp"
+ #include "stock.hpp"
+ #include "master_processor.hpp"
+ namespace master_processor = opxy::platform::master_processor;
+@@ -67,6 +68,8 @@ extern "C" void sdk_project_players_kept(u32 track, const char* id, u32 length)
+ extern "C" void sdk_project_players_words() __asm__("sdk_project_players_words");
+ // What open-xy.locks takes in the companion being written (project_companion.hpp).
+ u32 sdk_companion_reserved;
++opxy::platform::TrackIcons sdk_track_icons, sdk_track_icons_read;
++void (*sdk_track_icons_sync)();
+ // The GUI's frame shows what the last save left to say (players.cpp sdk_player_substitute).
+ extern "C" void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
+ 
+@@ -249,6 +252,25 @@ void open_envelope(Writer& w, u32 bytes, u32 crc) {
+     w.hex(crc);
+     w.put("\"\n  },\n  \"sections\": {\n");
+ }
++// open-xy.icons: the tracks' icons the user chose, by track number and icon name. Written only
++// when there are any; at most 300 bytes, within locks_budget's fixed room.
++void write_track_icons(Writer& w, const void* project) {
++    using namespace opxy::platform;
++    const u32 id = static_cast<u32>(reinterpret_cast<Address>(project));
++    const TrackIcons& icons = sdk_track_icons_read.project == id ? sdk_track_icons_read : sdk_track_icons;
++    if (icons.project != id) return;
++    u32 listed = 0;
++    for (u32 t = 0; t < track_icon_tracks; ++t) {
++        const u32 choice = icons.choices[t];
++        if (!choice || choice >= track_icon_choices) continue;
++        w.put(listed++ ? ",\n        \"" : "    \"open-xy.icons\": {\n      \"tracks\": {\n        \"");
++        w.number(t + 1);
++        w.put("\": \"");
++        w.put(track_icon_names[choice]);
++        w.put("\"");
++    }
++    if (listed) w.put("\n      },\n      \"version\": 1\n    },\n");
++}
+ const char kEnvelopeClose[] = "\n  },\n  \"version\": 1\n}\n";
+ // In a companion whose players' section is in its part: the section saying so, with the part's
+ // own size and CRC-32 as written with this companion, so a part from another save (one whose
+@@ -371,6 +393,8 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
+     // Track control's section goes here, before open-xy.machines, written to the file directly.
+     w.flush();
+     sdk_project_kept(file);
++    write_track_icons(w, project);
++    w.flush();
+     if (locks) sdk_project_locks_write(file);
+     sdk_companion_reserved = 0;
+     w.put("    \"open-xy.machines\": {\n      \"machines\": {");
+@@ -954,6 +978,36 @@ bool binding_member(Parser& p, u32& bytes, u32& crc, bool& valid) {
+     return read;
+ }
+ 
++// open-xy.icons: false only for malformed JSON. A track or an icon this build does not know is
++// left to the preset name.
++opxy::u8 parsed_icons[opxy::platform::track_icon_tracks];
++void clear_icons() { for (opxy::u8& c : parsed_icons) c = 0; }
++bool icons_section(Parser& p, bool& ok) {
++    clear_icons();
++    ok = false;
++    if (p.peek() != '{') return p.skip();
++    bool positive = false;
++    u32 version = 0;
++    const bool read = p.object([&](const Text& field) {
++        if (field.is("version")) return p.natural(version, positive);
++        if (!field.is("tracks")) return p.skip();
++        clear_icons();
++        if (p.peek() != '{') return p.skip();
++        return p.object([&](const Text& track) {
++            if (p.peek() != '"') return p.skip();
++            Text icon;
++            if (!p.string(icon)) return false;
++            if (track.length != 1 || track.bytes[0] < '1' || track.bytes[0] > '8') return true;
++            for (u32 i = 0; i < opxy::platform::track_icon_choices; ++i)
++                if (icon.is(opxy::platform::track_icon_names[i])) parsed_icons[track.bytes[0] - '1'] = static_cast<opxy::u8>(i);
++            return true;
++        });
++    });
++    ok = positive && version >= 1;
++    if (!ok || version != 1) clear_icons();
++    return read;
++}
++
+ // Any other owner's section: false only for malformed JSON; `ok` says it is an object
+ // with a positive integer version.
+ bool other_section(Parser& p, bool& ok) {
+@@ -1174,6 +1228,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
+     applies=false;master_applies=false;master_defaults();
+     locks_ok = false;
+     players_ok = false;
++    clear_icons();
+     clear_maps();
+     const bool read = p.object([&](const Text& key) {
+         if (key.is("format")) {
+@@ -1200,6 +1255,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
+         players_listed = players_parted = false;
+         sdk_project_players_begin();
+         valid = true;
++        clear_icons();
+         invalid_count = 0;
+         clear_maps();
+         sections = p.peek() == '{';
+@@ -1218,6 +1274,11 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
+                 if (!note_section(name, ok)) valid = false;
+                 return true;
+             }
++            if (name.is("open-xy.icons")) {
++                if (!icons_section(p, ok)) return false;
++                if (!note_section(name, ok)) valid = false;
++                return true;
++            }
+             if (name.is("open-xy.parts")) {
+                 if (!parts_section(p, ok, part_bytes, part_crc, players_parted)) return false;
+                 if (!note_section(name, ok)) valid = false;
+@@ -1319,6 +1380,7 @@ bool apply_companion(void* project, const char* path) {
+         measured_crc != crc)
+         return false;
+     if(machines_apply)remap(static_cast<unsigned char*>(project));
++    for (u32 t = 0; t < opxy::platform::track_icon_tracks; ++t) sdk_track_icons_read.choices[t] = parsed_icons[t];
+     if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_state);
+     // Its players in its part: they load only from the part this companion names (its size and
+     // CRC-32, as written with it), binding the same project, read whole. Missing, another save's
+@@ -1340,6 +1402,7 @@ bool apply_companion(void* project, const char* path) {
+ 
+ u32 sdk_project_save(void* project, const char* path) {
+     notice = nullptr;  // a notice an earlier save left, not shown yet, is that save's
++    if (sdk_track_icons_sync) sdk_track_icons_sync();
+     const u32 saved = save(project, path);
+     u32 bytes, crc;
+     if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc)) {
+@@ -1378,10 +1441,13 @@ u32 sdk_project_load(void* project, const char* path) {
+     // already asks for this selection's players, so they are built first.
+     sdk_machine_tables();
+     master_processor::clear_pending();
++    if (sdk_track_icons_sync) sdk_track_icons_sync();
++    sdk_track_icons_read = opxy::platform::TrackIcons();
+     sdk_project_locks_begin();
+     sdk_project_players_begin();
+     const u32 loaded = deserialize(project, path);
+     if (loaded && project && path) {
++        sdk_track_icons_read.project = static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project));
+         sdk_project_locks_loaded(project, apply_companion(project, path));
+         sdk_project_loaded(path);
+     }
+diff --git a/sdk/platform/opxy-1.2.1/song_position.hpp b/sdk/platform/opxy-1.2.1/song_position.hpp
+new file mode 100644
+index 0000000..46bdef9
+--- /dev/null
++++ b/sdk/platform/opxy-1.2.1/song_position.hpp
+@@ -0,0 +1,77 @@
++// Where the playhead is, in bars: in the song while one is active and its scene is the current
++// one, else in the scene. Reads stock's project and sequencer only, so the host tests it.
++#pragma once
++#include <opxy/types.hpp>
++
++namespace song_position {
++using opxy::u8;
++using opxy::u32;
++const u32 kScenes = 0x98, kSceneBytes = 33, kTracks = 16;         // patterns, then a flag, a byte each per track
++const u32 kPatterns = 0xd7c, kTrackBytes = 0x53f44, kPatternBytes = 0x53f4;
++const u32 kPatternCount = kTrackBytes - 4;                        // a track's own, after its patterns
++const u32 kSongs = 0x5401bc, kSongBytes = 104, kSongScenes = 96;  // scene bytes, then their count
++const u32 kSongCount = 14, kSceneCount = (kPatterns - kScenes) / kSceneBytes;
++const u32 kOff = 2, kStep = 480, kEmpty = 7680;                   // the flag, and ticks
++
++struct Scale { u32 speed, per; };                                 // x3 is {3, 1}, a third {1, 3}
++const u32 kScales = 16;
++struct Position { u32 bar, bars; };                               // from 1; bars 0 for none
++
++struct Reader {
++    const u8* project;
++    const Scale* scales;  // stock's step lengths by a pattern's scale, 840a9ec0
++    u32 bar_ticks;
++    u32 (*whole)(u32);    // stock's rounding of a scene to its bars (8d5aadd4), for length mode 2
++
++    static u32 load(const u8* p) { return *reinterpret_cast<const u32 __attribute__((may_alias))*>(p); }
++    // A scene's length in ticks, as stock's 11a0a740: its longest pattern that is on, or in mode 1 its shortest.
++    u32 scene(u32 index) const {
++        if (index >= kSceneCount) return 0;
++        const u32 mode = project[8] & 7;
++        const u8* scene = project + kScenes + index * kSceneBytes;
++        u32 length = 0;
++        for (u32 t = 0; t < kTracks; ++t) {
++            if (scene[kTracks + t] == kOff) continue;
++            const u8* track = project + kPatterns + t * kTrackBytes;
++            if (scene[t] >= load(track + kPatternCount)) continue;
++            const u8* pattern = track + scene[t] * kPatternBytes;
++            if (pattern[8] >= kScales || !scales[pattern[8]].speed) continue;
++            const u32 ticks = pattern[0] * kStep * scales[pattern[8]].per / scales[pattern[8]].speed;
++            if (!length || (mode == 1 ? ticks < length : ticks > length)) length = ticks;
++        }
++        if (!length) length = kEmpty;
++        return mode == 2 ? whole(length) : length;
++    }
++    // `ticks` into the current scene, and the song's place stock is playing.
++    Position read(u32 ticks, u32 place) const {
++        if (!bar_ticks) return {0, 0};
++        const u32 current = project[6], song = project[7];
++        u32 before = 0, total = 0;
++        if (song < kSongCount) {  // else bit 4: no song
++            const u8* scenes = project + kSongs + song * kSongBytes;
++            const u32 count = load(scenes + kSongScenes);
++            if (count && count <= kSongScenes && place < count && scenes[place] == current)
++                for (u32 i = 0; i < count; ++i) {
++                    if (i == place) before = total;
++                    total += scene(scenes[i]);
++                }
++        }
++        if (!total) total = scene(current);
++        const u32 bars = (total + bar_ticks - 1) / bar_ticks, bar = (before + ticks) / bar_ticks + 1;
++        return {bar < bars ? bar : bars, bars};
++    }
++};
++
++// "x / y" into text (at least 16 characters); its length.
++inline u32 print(const Position& p, char* text) {
++    u32 n = 0;
++    const u32 values[2] = {p.bar, p.bars};
++    for (u32 v = 0; v < 2; ++v) {
++        u32 scale = 1;
++        while (values[v] / scale > 9) scale *= 10;
++        for (; scale; scale /= 10) text[n++] = static_cast<char>('0' + values[v] / scale % 10);
++        if (!v) for (const char* s = " / "; *s; ++s) text[n++] = *s;
++    }
++    return n;
++}
++}  // namespace song_position
+diff --git a/sdk/platform/opxy-1.2.1/track_icons.hpp b/sdk/platform/opxy-1.2.1/track_icons.hpp
+new file mode 100644
+index 0000000..5fa5794
+--- /dev/null
++++ b/sdk/platform/opxy-1.2.1/track_icons.hpp
+@@ -0,0 +1,21 @@
++#pragma once
++// The user's icon for each instrument track, kept with the project: 0 leaves it to the
++// track's preset name, else 1 + the icon (mixer_icons.hpp Icon), its last value meaning no icon.
++// The project companion saves and loads them (project_companion.cpp, open-xy.icons);
++// extension_mixer.cpp shows and changes them.
++#include <opxy/types.hpp>
++
++namespace opxy { namespace platform {
++const u32 track_icon_tracks = 8, track_icon_choices = 15;
++// Each choice's name in the companion, in mixer_icons::Icon's order after "auto".
++const char* const track_icon_names[track_icon_choices] = {
++    "auto", "drums", "kick", "snare", "hat", "perc", "bass", "lead", "pad", "keys", "arp", "voice", "fx", "synth",
++    "none"};
++struct TrackIcons { u32 project; u8 choices[track_icon_tracks]; };
++}}
++
++// The active project's, and those of the last project read, until it becomes active.
++extern "C" opxy::platform::TrackIcons sdk_track_icons __asm__("sdk_track_icons");
++extern "C" opxy::platform::TrackIcons sdk_track_icons_read __asm__("sdk_track_icons_read");
++// Makes sdk_track_icons the active project's: null in a build that never shows icons.
++extern "C" void (*sdk_track_icons_sync)() __asm__("sdk_track_icons_sync");
+diff --git a/tests/fixtures/extension_stock.cpp b/tests/fixtures/extension_stock.cpp
+index 214e286..d63b932 100644
+--- a/tests/fixtures/extension_stock.cpp
++++ b/tests/fixtures/extension_stock.cpp
+@@ -197,6 +197,9 @@ using extensions::probe::seen;
+ using extensions::probe::command;
+ using extensions::probe::written;
+ 
++// The settings page lives in extension_page.cpp, which this adapter test does not link.
++namespace opxy { namespace platform { void extension_page_restore() {} }}
++
+ int main() {
+     input_monitor::automatic = 1;
+     fill_pattern(0);
+diff --git a/tests/fixtures/track_icons.cpp b/tests/fixtures/track_icons.cpp
+new file mode 100644
+index 0000000..4dbec4c
+--- /dev/null
++++ b/tests/fixtures/track_icons.cpp
+@@ -0,0 +1,27 @@
++// The tracks' icons through the real companion writer and reader (project_companion.cpp,
++// open-xy.icons): the project_companion fixture saves, and this main loads them back.
++#define main companion_main
++#include "project_companion.cpp"
++#undef main
++
++// track_icons <path> save <8 choices> | load | other: saves the project with these icons, loads
++// it and prints what was read for it, or saves another project than the icons' own.
++int main(int argc, char** argv) {
++    if (argc < 3) return 2;
++    static unsigned char projects[2][0xd7c + 16 * 0x53f44];  // the reader maps machine numbers in the patterns
++    unsigned char* project = projects[0];
++    const std::string mode = argv[2];
++    save_result = 1;
++    saving = argv[1];
++    if (mode == "load") {
++        sdk_track_icons_read.choices[0] = 9;  // an earlier read's
++        if (!sdk_project_load(project, saving)) return 1;
++        if (sdk_track_icons_read.project != static_cast<opxy::u32>(reinterpret_cast<Address>(project))) return 1;
++        for (opxy::u8 c : sdk_track_icons_read.choices) std::printf("%u ", c);
++        return 0;
++    }
++    if (argc != 11) return 2;
++    sdk_track_icons.project = static_cast<opxy::u32>(reinterpret_cast<Address>(mode == "other" ? projects[1] : project));
++    for (int i = 0; i < 8; ++i) sdk_track_icons.choices[i] = static_cast<opxy::u8>(std::atoi(argv[3 + i]));
++    return sdk_project_save(project, saving) ? 0 : 1;
++}
+diff --git a/tests/fixtures/track_icons_turn.cpp b/tests/fixtures/track_icons_turn.cpp
+new file mode 100644
+index 0000000..1d73dce
+--- /dev/null
++++ b/tests/fixtures/track_icons_turn.cpp
+@@ -0,0 +1,209 @@
++// Shift and the fourth encoder on stock's mixer and arranger (extension_mixer.cpp): the icon it
++// chooses, which project it belongs to, and what stock still gets.
++#include <cstdio>
++#include <cstdlib>
++unsigned char* host_project;  // the project, in place of the word at 840a0524
++unsigned long host_pixels;  // stock's drawing buffer, in place of the word at 86c05cd8
++#include <extension_mixer.cpp>
++
++using opxy::platform::Address;
++opxy::platform::TrackIcons sdk_track_icons, sdk_track_icons_read;
++void (*sdk_track_icons_sync)();
++
++namespace {
++u32 dirty, stock_turns, arranger_turns;
++u32 project_words[6] = {0x85000000u, 0, 0, 0, 0, 0};
++u8 selected = 2;
++u8 set = 1, text = 1, arranger = 1;
++extensions::Page page = {"t", "t.svg", 1, 1, nullptr, nullptr, nullptr, 0, &set, &text, &arranger};
++// A project of 7 scenes for the arranger's bar text, and stock's sequencer.
++alignas(8) unsigned char song_project[0x541000];
++u32 sequencer[2], song_place;
++const u32 scales[32] = {3, 1, 2, 1, 4, 3, 1, 1, 3, 4, 1, 2, 1, 3, 1, 4, 1, 5, 1, 6, 1, 7, 1, 8, 1, 9, 1, 12, 1, 16, 1, 32};
++u32 stock_bar() { return 7680; }
++u32 stock_whole_bars(u32 ticks) { return ticks < 7680 ? 7680 : ticks / 7680 * 7680; }
++u32 stock_selected() { return selected; }
++void stock_dirty() { ++dirty; }
++void stock_turn(void*, u32, const i32*) { ++stock_turns; }
++const char* stock_preset(u32) { return "drum/kick"; }
++u32 buffer_word = 1;
++alignas(4) unsigned short pixels[480 * 256];
++unsigned short& pixel(u32 x, u32 y) { return pixels[(479 - x) * 256 + y]; }
++void clear(unsigned short v) { for (unsigned short& p : pixels) p = v; }
++u32 changed(u32 track, unsigned short v) {
++    u32 n = 0;
++    for (u32 x = track * 60; x < track * 60 + 60; ++x) for (u32 y = 0; y < 220; ++y) n += pixel(x, y) != v;
++    return n;
++}
++u32 coloured;
++u32 red() { return 0xff0000ffu; }
++extern constexpr extensions::Hooks hooks = extensions::Hooks().with_mixer_titles(red);
++ExtensionEntry entry = {};
++int failures;
++void check(bool ok, int line) { if (!ok) { std::printf("line %d\n", line); ++failures; } }
++#define CHECK(x) check(x, __LINE__)
++}
++namespace opxy { namespace platform {
++const extensions::Page* extension_settings_page() { return &page; }
++const ExtensionEntry* extension_collection(u32& count) { count = coloured; return &entry; }
++Address host_stock_address(Address a) {
++    if (a >= 0x840a0524 && a < 0x840a053c) return reinterpret_cast<Address>(project_words) + (a - 0x840a0524);
++    switch (a) {
++    case 0x8d4d6f14: return reinterpret_cast<Address>(&stock_selected);
++    case 0x8d585ee8: return reinterpret_cast<Address>(&stock_dirty);
++    case 0x8d587888: return reinterpret_cast<Address>(&stock_preset);
++    case 0x840a9ec0: return reinterpret_cast<Address>(scales);
++    case 0x8d5aadac: return reinterpret_cast<Address>(&stock_bar);
++    case 0x8d5aadd4: return reinterpret_cast<Address>(&stock_whole_bars);
++    case 0x86bd0068: return reinterpret_cast<Address>(&sequencer[1]);
++    case 0x860c9b44: return reinterpret_cast<Address>(&song_place);
++    case 0x86c05cd8: return reinterpret_cast<Address>(&buffer_word);
++    case 0x8c09358c: return reinterpret_cast<Address>(&stock_turn);
++    }
++    std::printf("unmapped %lx\n", static_cast<unsigned long>(a)); std::fflush(stdout); std::abort();
++}
++}}
++void sdk_arranger_stock_turn(void*, u32, const i32*) { ++arranger_turns; }
++
++int main() {
++    alignas(8) unsigned char controller[0x90] = {};
++    const i32 up[2] = {0, 1}, down[2] = {0, -3};
++    track_icons_start();
++    // The boot project's icons are those read with it.
++    sdk_track_icons_read = {0x85000000u, {0, 0, 3, 0, 0, 0, 0, 0}};
++    sdk_mixer_turn(controller, 7, up);
++    CHECK(sdk_track_icons.project == 0x85000000u && sdk_track_icons.choices[2] == 4 && dirty == 1 && !stock_turns);
++    CHECK(!sdk_track_icons_read.project);
++    // Reading another project changes nothing until it becomes active.
++    sdk_track_icons_read = {0x86000000u, {5, 5, 5, 5, 5, 5, 5, 5}};
++    sdk_track_icons_sync();
++    CHECK(sdk_track_icons.choices[2] == 4 && sdk_track_icons_read.project == 0x86000000u);
++    project_words[0] = 0x86000000u, ++project_words[5];
++    sdk_track_icons_sync();
++    CHECK(sdk_track_icons.choices[0] == 5 && sdk_track_icons.choices[2] == 5);
++    // A new project in the first one's buffer has none.
++    project_words[0] = 0x85000000u, ++project_words[5];
++    sdk_track_icons_sync();
++    for (u8 c : sdk_track_icons.choices) CHECK(!c);
++    // The ends hold, and a turn that changes nothing leaves the project as saved.
++    dirty = 0;
++    sdk_arranger_turn(controller, 7, down);
++    CHECK(!sdk_track_icons.choices[2] && !dirty && !arranger_turns);
++    for (int i = 0; i < 40; ++i) sdk_arranger_turn(controller, 7, up);
++    CHECK(sdk_track_icons.choices[2] == track_icon_choices - 1 && dirty == track_icon_choices - 1);
++    // Stock keeps every other turn: the encoder alone, M2-M4, the aux tracks, icons off.
++    sdk_mixer_turn(controller, 3, up); CHECK(stock_turns == 1);
++    controller[0x88] = 1; sdk_mixer_turn(controller, 7, up); CHECK(stock_turns == 2); controller[0x88] = 0;
++    selected = 9; sdk_mixer_turn(controller, 7, up); CHECK(stock_turns == 3); selected = 2;
++    set = 0; sdk_mixer_turn(controller, 7, up); sdk_arranger_turn(controller, 7, up); CHECK(stock_turns == 4 && arranger_turns == 1); set = 1;
++    arranger = 0; sdk_arranger_turn(controller, 7, up); CHECK(arranger_turns == 2);
++    sdk_mixer_turn(controller, 7, down); CHECK(stock_turns == 4);
++    // The arranger is black under its titles, so every icon there is light; the mixer's are dark from track 3.
++    host_pixels = reinterpret_cast<unsigned long>(pixels);
++    arranger = 1; ++project_words[5];
++    bool chosen[8] = {};
++    clear(0); draw_icons(kArrangerPlace, chosen, 0xff0000ffu);
++    for (u32 t = 0; t < 8; ++t) CHECK(changed(t, 0) > 20);
++    clear(0); draw_icons(kMixerPlace, chosen, 0xff0000ffu);
++    CHECK(changed(0, 0) > 20 && !changed(2, 0));
++    clear(0x8c51); draw_icons(kMixerPlace, chosen, 0xff0000ffu); CHECK(changed(2, 0x8c51) > 20);
++    // Stock's sliding box over titles 4 and 5 stays whole, from its first line in the icons' way.
++    for (u32 bottom = 26; bottom <= 45; bottom += 19) {
++        clear(0);
++        for (u32 x = 190; x < 290; ++x) for (u32 y = 0; y < bottom; ++y) pixel(x, y) = 0xad75;
++        draw_icons(kArrangerPlace, chosen, 0xff0000ffu);
++        for (u32 x = 190; x < 290; ++x) for (u32 y = 0; y < 220; ++y) CHECK(pixel(x, y) == (y < bottom ? 0xad75 : 0));
++        CHECK(changed(2, 0) > 20 && changed(5, 0) > 20);
++    }
++    // The bars end below the icons and their text, volumes and sends alike; the lowest stay where they are.
++    entry.hooks = &hooks, coloured = 1, turned_frames = 0;
++    const auto send = [](float v) { return 215 - sdk_mixer_send_height(v, 187); };
++    const auto volume = [](float v) { return sdk_mixer_volume_drop(1 - v, 180) + 38; };
++    for (u8 t = 0; t < 3; ++t) {
++        text = t;
++        clear(0); draw_icons(kArrangerPlace, chosen, 0xff0000ffu);
++        u32 last = 0;
++        for (u32 x = 0; x < 480; ++x) for (u32 y = 0; y < 220; ++y) if (pixel(x, y) && y > last) last = y;
++        CHECK(send(1) > last && volume(1) - 10 > last && send(1) < last + 12);
++        CHECK(send(0) == 215 && volume(0) == 218);
++        for (float v = 0; v < 1; v += .125f) CHECK(send(v) > send(v + .125f) && volume(v) > volume(v + .125f));
++    }
++    text = 1;
++    // Icons off, or the aux tracks' half: stock's scale.
++    set = 0; CHECK(send(1) == 28 && volume(1) == 38 && volume(0) == 218); set = 1;
++    selected = 9; CHECK(send(1) == 28 && volume(1) == 38); selected = 2;
++    // The chosen track's red: stock's on black and on the dark strips, darker on the light ones.
++    const u32 stock_red = 0xff2d3cf5u;
++    for (u32 t = 0; t < 8; ++t) {
++        CHECK(on_strip(t, true, stock_red) == stock_red);
++        CHECK(on_strip(t, false, stock_red) == (t < 3 ? stock_red : 0xff1a238fu));
++    }
++    // The playhead's bar. Scene 0: track 1 has 16 steps, track 2 64, track 3 128 but off. Scene 1:
++    // 16 steps at half speed. Scene 2: 24 steps, a bar and a half. Scene 3: every track off.
++    {
++        namespace sp = song_position;
++        unsigned char* const p = song_project;
++        const auto pattern = [p](u32 track, u32 index, u8 steps, u8 scale) {
++            unsigned char* at_ = p + 0xd7c + track * 0x53f44;
++            at_[index * 0x53f4] = steps, at_[index * 0x53f4 + 8] = scale;
++            *reinterpret_cast<u32*>(at_ + 0x53f40) = 3;
++        };
++        const auto use = [p](u32 scene, u32 track, u8 index, u8 flag) { p[0x98 + scene * 33 + track] = index, p[0x98 + scene * 33 + 16 + track] = flag; };
++        for (u32 s = 0; s < 7; ++s) for (u32 t = 0; t < 16; ++t) use(s, t, 0, 2);
++        pattern(0, 0, 16, 3), pattern(1, 0, 64, 3), pattern(2, 0, 128, 3), pattern(0, 1, 16, 5), pattern(0, 2, 24, 3);
++        use(0, 0, 0, 0), use(0, 1, 0, 1), use(1, 0, 1, 0), use(2, 0, 2, 0);
++        sp::Reader r = {p, reinterpret_cast<const sp::Scale*>(scales), 7680, stock_whole_bars};
++        CHECK(r.scene(0) == 4 * 7680 && r.scene(1) == 2 * 7680 && r.scene(2) == 11520 && r.scene(3) == 7680);
++        p[8] = 1; CHECK(r.scene(0) == 7680); p[8] = 2; CHECK(r.scene(2) == 7680); p[8] = 0;
++        const auto reads = [&](u32 ticks, u32 place, const char* wanted) {
++            char text[24]; const u32 n = sp::print(r.read(ticks, place), text); u32 i = 0;
++            while (i < n && wanted[i] == text[i]) ++i;
++            return i == n && !wanted[i];
++        };
++        // No song: the scene alone, its last tick still in its last bar.
++        p[6] = 0, p[7] = 16; CHECK(reads(0, 0, "1 / 4") && reads(7680, 0, "2 / 4") && reads(4 * 7680 - 1, 0, "4 / 4") && reads(4 * 7680, 0, "4 / 4"));
++        // Song 2: scenes 0 1 0 2 = 4 + 2 + 4 + 1.5 bars.
++        p[7] = 1; unsigned char* song = p + 0x5401bc + 104;
++        song[0] = 0, song[1] = 1, song[2] = 0, song[3] = 2; *reinterpret_cast<u32*>(song + 96) = 4;
++        CHECK(reads(0, 0, "1 / 12") && reads(0, 2, "7 / 12") && reads(7680 * 3, 2, "10 / 12"));
++        // Another scene played by hand, or a place past the song's end: that scene's.
++        CHECK(reads(0, 1, "1 / 4") && reads(0, 9, "1 / 4"));
++        p[6] = 2; CHECK(reads(7680, 3, "12 / 12")); p[6] = 1; CHECK(reads(7680, 1, "6 / 12"));
++        *reinterpret_cast<u32*>(song + 96) = 96; for (u32 i = 4; i < 96; ++i) song[i] = 0;
++        CHECK(reads(0, 1, "5 / 380"));
++        CHECK(sp::Reader({p, r.scales, 0, r.whole}).read(0, 0).bars == 0);
++        // Drawn only when asked for, inside its own corner, and never over something of stock's.
++        const u32 was = project_words[0];
++        sequencer[1] = 7680, song_place = 1, set = 0;
++        host_project = p;
++        const auto inked = [](const unsigned short* before) {  // the column of the text, 8 for none, 9 outside its cell
++            u32 column = 8, n = 0;
++            for (u32 x = 0; x < 480; ++x) for (u32 y = 0; y < 220; ++y) if (pixel(x, y) != before[(479 - x) * 256 + y]) {
++                if ((column != 8 && x / 60 != column) || x % 60 < 5 || x % 60 >= 55 || y < 164 || y >= 181) return 9u;
++                column = x / 60, ++n;
++            }
++            return n && n < 30 ? 9u : column;
++        };
++        static unsigned short before[480 * 256];
++        const auto bar = [&] { for (u32 i = 0; i < 480 * 256; ++i) before[i] = pixels[i]; draw_bar(); return inked(before); };
++        const auto box = [](u32 x0, u32 y0, u32 x1, u32 y1, unsigned short v) { for (u32 x = x0; x < x1; ++x) for (u32 y = y0; y < y1; ++y) pixel(x, y) = v; };
++        // The arranger as the device shows it: black, the columns' lines, the patterns' row, the scene's
++        // box, a number at the right and the menu along the bottom.
++        const auto stock_arranger = [&] {
++            clear(0);
++            for (u32 x = 60; x < 480; x += 60) box(x - 1, 0, x + 1, 191, 0x6b6d);
++            box(0, 95, 480, 125, 0xce79), box(213, 148, 263, 198, 0xce79), box(462, 164, 472, 177, 0xce79);
++            for (u32 x = 19; x < 480; x += 132) box(x, 197, x + 40, 216, 0xce79);
++        };
++        for (u8 a = 0; a < 4; ++a) { arranger = a; stock_arranger(); CHECK(bar() == (a >= 2 ? 0u : 8u)); }
++        // The longest a song gets still fits, and a track with patterns below its first keeps them clean.
++        song_place = 95; stock_arranger(); CHECK(bar() == 0); song_place = 1;
++        stock_arranger(); box(0, 125, 59, 185, 0x4a49); CHECK(bar() == 0);
++        stock_arranger(); box(20, 170, 40, 172, 0xffff); CHECK(bar() == 1);
++        stock_arranger(); for (u32 t = 0; t < 8; ++t) box(t * 60 + 20, 170, t * 60 + 40, 172, 0xffff);
++        CHECK(bar() == 8);
++        host_project = nullptr, project_words[0] = was, set = 1, arranger = 1;
++    }
++    std::puts(failures ? "FAILED" : "PASS");
++    return failures != 0;
++}
+diff --git a/tests/test_extensions.py b/tests/test_extensions.py
+index ec82ab9..6276cc8 100644
+--- a/tests/test_extensions.py
++++ b/tests/test_extensions.py
+@@ -138,7 +138,8 @@ class Extensions(unittest.TestCase):
+         profile = config()
+         extensions.check_profile(profile)
+         self.assertEqual(extensions.events(), ['context', 'recordable_note_on', 'selected_note_off',
+-                                               'recording_tick', 'input_activity', 'queued_control', 'usb_host_ready', 'motion'])
++                                               'recording_tick', 'input_activity', 'queued_control',
++                                               'usb_host_ready', 'page', 'mixer_titles', 'motion'])
+         hook = lambda p: next(x for x in p['patches'] if x.get('events'))
+         for mutate in (
+             lambda p: hook(p).pop('events'),
+diff --git a/tests/test_track_icons.py b/tests/test_track_icons.py
+new file mode 100644
+index 0000000..be37231
+--- /dev/null
++++ b/tests/test_track_icons.py
+@@ -0,0 +1,74 @@
++"""The tracks' icons the user chose (open-xy.icons): kept beside the project, read back whole or not at all."""
++import json
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++from test_projects import ROOT, host_writer
++from test_sample_services import HOST_CXX
++
++
++class TrackIcons(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.folder = tempfile.TemporaryDirectory()
++        cls.addClassCleanup(cls.folder.cleanup)
++        cls.path = Path(cls.folder.name)
++        cls.binary = host_writer(cls.path, 'track_icons.cpp')
++
++    def run_it(self, name, *args):
++        return subprocess.run([self.binary, self.path / name, *map(str, args)], check=True, capture_output=True,
++                              text=True, timeout=30).stdout.split()
++
++    def rewrite(self, name, icons):
++        path = self.path / (name[:-2] + 'oxy')
++        document = json.loads(path.read_text())
++        document['sections']['open-xy.icons'] = icons
++        path.write_text(json.dumps(document))
++
++    def test_choices_survive_a_save_and_a_load(self):
++        self.run_it('a.xy', 'save', 0, 2, 0, 14, 1, 12, 13, 6)
++        text = (self.path / 'a.oxy').read_text()
++        document = json.loads(text)
++        self.assertEqual(document['sections']['open-xy.icons'],
++                         {'tracks': {'2': 'kick', '4': 'none', '5': 'drums', '6': 'fx', '7': 'synth', '8': 'bass'}, 'version': 1})
++        self.assertEqual(text, json.dumps(document, indent=2, sort_keys=True) + '\n')
++        self.assertEqual(self.run_it('a.xy', 'load'), ['0', '2', '0', '14', '1', '12', '13', '6'])
++
++    def test_no_choice_writes_no_section(self):
++        for mode, choices in (('save', [0] * 8), ('save', [99] * 8), ('other', [2] * 8)):
++            with self.subTest(mode=mode, choices=choices):
++                self.run_it('b.xy', mode, *choices)
++                self.assertNotIn('open-xy.icons', json.loads((self.path / 'b.oxy').read_text())['sections'])
++                self.assertEqual(self.run_it('b.xy', 'load'), ['0'] * 8)
++
++    def test_unknown_or_malformed_choices_are_left_out(self):
++        self.run_it('c.xy', 'save', *[2] * 8)
++        for icons, read in (({'version': 1, 'tracks': {'1': 'pad', '9': 'pad', '12': 'pad', '2': 'gong', '3': 4}}, '8 0 0 0 0 0 0 0'),
++                            ({'version': 2, 'tracks': {'1': 'pad'}}, '0 0 0 0 0 0 0 0'),
++                            ({'version': 1, 'tracks': ['pad']}, '0 0 0 0 0 0 0 0'),
++                            ({'version': 1}, '0 0 0 0 0 0 0 0'),
++                            ({'tracks': {'1': 'pad'}}, '0 0 0 0 0 0 0 0')):
++            with self.subTest(icons=icons):
++                self.rewrite('c.xy', icons)
++                self.assertEqual(self.run_it('c.xy', 'load'), read.split())
++
++    def test_shift_and_the_fourth_encoder_choose_the_active_projects_icon(self):
++        platform = ROOT / 'sdk/platform/opxy-1.2.1'
++        # host_writer left this folder a stock.hpp whose addresses the fixture maps.
++        (self.path / 'extension_mixer.cpp').write_text((platform / 'extension_mixer.cpp').read_text().replace(
++            '"../extension_runtime.hpp"', '"extension_runtime.hpp"').replace(
++            'at(reinterpret_cast<void*>(0x86c05cd8), 0)', 'host_pixels').replace(
++            'static_cast<Address>(word(kProject))', 'host_project'))
++        binary = self.path / 'track_icons_turn'
++        built = subprocess.run([HOST_CXX, '-std=c++11', '-O1', '-w', '-I' + str(self.path), '-I' + str(ROOT / 'sdk/include'),
++                                '-I' + str(platform), '-I' + str(platform.parent),
++                                str(ROOT / 'tests/fixtures/track_icons_turn.cpp'), '-o', str(binary)],
++                               capture_output=True, text=True, timeout=120)
++        self.assertEqual(built.returncode, 0, built.stderr)
++        self.assertEqual(subprocess.run([binary], capture_output=True, text=True, timeout=30).stdout, 'PASS\n')
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/tooling/extensions.py b/tooling/extensions.py
+index d281daf..e7dd96e 100644
+--- a/tooling/extensions.py
++++ b/tooling/extensions.py
+@@ -227,6 +227,8 @@ class Extension:
+     live_input: bool = False
+     live_input_controls: bool = False
+     motion: bool = False
++    # Its settings page's artwork (docs/prefs-pages.md): {"artwork": "<name>.svg"}.
++    page: dict = None
+ 
+     @property
+     def master_filter(self):
+@@ -253,9 +255,9 @@ def extension_at(folder):
+     keys = {'id', 'claims', 'actions', 'name', 'description'}
+     require(isinstance(data, dict) and
+             keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
+-                                    'settings', 'live_input', 'motion'},
++                                    'settings', 'live_input', 'motion', 'page'},
+             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
+-            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input and motion')
++            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion and page')
+     name = data['id']
+     input_spec = data.get('live_input')
+     input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True
+@@ -287,6 +289,15 @@ def extension_at(folder):
+     drumline_page = drumline_page_of(name, data['drumline_page']) if 'drumline_page' in data else None
+     require(drumline_page is None or linked and re.search(r'\bdrumline_processor\b', (root / 'extension.cpp').read_text(encoding='utf-8')),
+             f'{name}: a drumline_page extension exports opxy::extensions::{name}::drumline_processor from extension.cpp')
++    page = data.get('page')
++    if page is not None:
++        require(isinstance(page, dict) and set(page) == {'artwork'} and isinstance(page['artwork'], str),
++                f'{name}: page declares its artwork')
++        artwork = Path(page['artwork'])
++        require(not artwork.is_absolute() and '..' not in artwork.parts and
++                re.fullmatch(r'[a-z][a-z0-9_]*\.svg', artwork.name) and
++                (root / artwork).resolve().is_relative_to(root), f'{name}: invalid page artwork path')
++        validate_page_artwork(root / artwork)
+     # Sample Studio (docs/sample-studio.md): the extension's editor and player on the SDK's library and
+     # master-bus sites, with its own artwork; it takes no options yet.
+     sample_studio = 'sample_studio' in data
+@@ -350,7 +361,7 @@ def extension_at(folder):
+     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
+                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
+                      sample_studio, tuple(declared), linked, dict(settings),
+-                     input_spec is True or input_controls, input_controls, motion)
++                     input_spec is True or input_controls, input_controls, motion, page)
+ 
+ 
+ def drumline_page_of(name, value):
+@@ -652,9 +663,26 @@ def metadata(extensions, origins):
+             data = validate_master_artwork(e.root / e.master_processor['artwork'])
+             row['master_processor'] = dict(state_id=e.master_processor.get('state_id',e.id), asset=Path(e.master_processor['artwork']).name,
+                 artwork=base64.b64encode(data).decode('ascii'), sha256=hashlib.sha256(data).hexdigest())
++        if e.page is not None:
++            data = validate_page_artwork(e.root / e.page['artwork'])
++            row['page'] = dict(asset=Path(e.page['artwork']).name, artwork=base64.b64encode(data).decode('ascii'),
++                               sha256=hashlib.sha256(data).hexdigest())
+     return rows
+ 
+ 
++def validate_page_artwork(path):
++    """A settings page's SVG: well-formed, at most 64 KiB, the menu's 480 by 220 frame."""
++    import xml.etree.ElementTree as ET
++    data = path.read_bytes()
++    require(0 < len(data) <= 65536, 'Page SVG exceeds 64 KiB')
++    from .svg_safety import validate_xml
++    validate_xml(data)
++    root = ET.fromstring(data)
++    require(root.tag == '{http://www.w3.org/2000/svg}svg' and root.get('viewBox') == '0 0 480 220',
++            'A page SVG is a 480 by 220 frame')
++    return data
++
++
+ def validate_master_artwork(path, definition=None):
+     """Standalone, authored path-only SVG, never stock content or external references."""
+     import xml.etree.ElementTree as ET
+diff --git a/tooling/native.py b/tooling/native.py
+index e76772d..1570151 100644
+--- a/tooling/native.py
++++ b/tooling/native.py
+@@ -1130,7 +1130,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
+              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
+              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
+              'stock_browser',
+-             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
++             'extension_runtime', 'extension_collection', 'extension_stock', 'extension_page', 'extension_mixer', 'extension_hooks', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
+              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
+              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
+              'track_control_hooks', 'track_control_project',
+@@ -1164,7 +1164,8 @@ UNIT_HOST = {'sample_kernel': 'sdk/host/sample_kernel.cpp'}
+ # includes its header (opxy/<header>.hpp): sample_kernel links a unit, control_interaction
+ # compiles synth_controls with the last control touched (control_interaction_unit).
+ SHARED_HEADERS = tuple(sorted({*UNIT_HEADERS.values(), 'control_interaction'}))
+-UNIT_SERVICES.update(dict.fromkeys(('extension_runtime', 'extension_collection', 'extension_stock', 'usb_host'), 'extensions'))
++UNIT_SERVICES.update(dict.fromkeys(('extension_runtime', 'extension_collection', 'extension_stock', 'extension_page',
++                                    'extension_mixer', 'extension_hooks', 'usb_host'), 'extensions'))
+ UNIT_SERVICES['input_monitor_stock'] = 'input_monitor'
+ UNIT_SERVICES['input_monitor_absent'] = 'motion_runtime'
+ UNIT_SERVICES.update(dict.fromkeys(('live_input_stock', 'live_input_menu', 'live_input_hooks'), 'live_input'))
+@@ -1421,6 +1422,9 @@ def plain_extension_variants(services):
+     if 'motion_runtime' in services:
+         variants.update({f'sdk/{name}.o': 'motion_runtime' for name in
+                          ('extension_runtime', 'extension_collection', 'extension_stock')})
++        # The settings page and mixer titles walk the collection's entries (ExtensionEntry), whose size the plain
++        # build changes: each links in the same form as the collection.
++        variants.update({f'sdk/{name}.o': 'motion_runtime' for name in ('extension_page', 'extension_mixer')})
+     return variants
+ 
+ 
+@@ -2441,6 +2445,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
+             return extension_cxx('sdk/platform/extension_runtime.cpp')
+         if step == 'extension_stock':
+             return extension_cxx(TEMPLATES + 'extension_stock.cpp')
++        if step in ('extension_page', 'extension_mixer'):
++            return extension_cxx(TEMPLATES + step + '.cpp')
+         if step == 'extension_collection':
+             members = linked_extensions(machines)
+             if not input_features:
+@@ -3136,6 +3142,12 @@ def prepare_assets(catalog, profile, machines):
+             require(name not in outputs, 'Display asset collision: ' + name)
+             outputs[name] = extensions.validate_master_artwork(path)
+             owners[name] = 'Extension ' + e.id
++        if getattr(e, 'page', None) is not None:
++            path = e.root / e.page['artwork']
++            name = 'content/display/' + path.name
++            require(name not in outputs, 'Display asset collision: ' + name)
++            outputs[name] = extensions.validate_page_artwork(path)
++            owners[name] = 'Extension ' + e.id
+         if e.sample_studio:
+             require(SAMPLE_STUDIO_ASSET not in outputs, 'Display asset collision: ' + SAMPLE_STUDIO_ASSET)
+             outputs[SAMPLE_STUDIO_ASSET] = read(e.root / extensions.SAMPLE_STUDIO_ARTWORK)
+diff --git a/tooling/pipeline.py b/tooling/pipeline.py
+index 14d0b4d..36f416f 100644
+--- a/tooling/pipeline.py
++++ b/tooling/pipeline.py
+@@ -21,7 +21,7 @@ MAX_FILE = 16 * 1024 * 1024
+ PROFILE = 'profiles/opxy-1.2.1.json'
+ TOOLCHAINS = 'profiles/toolchains.json'
+ TOOLCHAIN_HOME = 'local/toolchain'  # where `sdk.py toolchain fetch` installs
+-TOOLCHAINS_SHA256 = '318e955c019f31e7ed1c5611ceaf6c476389bea88626bf535dd1cfd705baa468'
++TOOLCHAINS_SHA256 = '124a64970f2ac1bb94d65836f338da1fe08b766ed27ec69b13b96037a5b3c1e4'
+ # Additional exclusions, not a complete map of critical code. The exact source,
+ # module and whole-output pins remain the stronger reference boundary.
+ PROTECTED = (
+diff --git a/tools/check_browser_firmware.py b/tools/check_browser_firmware.py
+index fa316fa..0209770 100644
+--- a/tools/check_browser_firmware.py
++++ b/tools/check_browser_firmware.py
+@@ -231,6 +231,12 @@ def extension_files(prefix, chosen, extension_sources):
+             art = extensions.validate_master_artwork(path)
+             require((prefix / name).read_bytes() == art, 'Extension artwork differs')
+             files[name] = art
++        if extension.page is not None:
++            path = extension.root / extension.page['artwork']
++            name = 'content/display/' + path.name
++            art = extensions.validate_page_artwork(path)
++            require((prefix / name).read_bytes() == art, 'Page artwork differs')
++            files[name] = art
+         if extension.sample_studio:
+             # The builder installs a Sample Studio extension's page artwork as it is.
+             name = 'content/display/' + extensions.SAMPLE_STUDIO_ARTWORK

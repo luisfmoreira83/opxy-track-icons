@@ -1,0 +1,11 @@
+{
+  "id": "track_icons",
+  "name": "Track icons",
+  "description": "Small line icons under the track numbers in the mixer and the arranger, told by each track's preset or chosen with Shift + white encoder.",
+  "note": "Has the settings menu's one extension page: not together with another extension that has one.",
+  "claims": [],
+  "actions": [],
+  "page": {
+    "artwork": "track_icons.svg"
+  }
+}
